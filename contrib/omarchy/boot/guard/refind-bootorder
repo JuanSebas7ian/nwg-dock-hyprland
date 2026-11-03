@@ -1,21 +1,63 @@
 #!/usr/bin/env bash
-# Mantiene rEFInd primero en el orden de arranque del firmware. Windows (sus actualizaciones grandes)
-# y algunas BIOS se ponen primeras; esto lo devuelve en el siguiente arranque de Omarchy. Solo escribe
-# en la NVRAM si hace falta. Lo instala contrib/omarchy/boot/install.sh refind.
+# Guardia del arranque (se ejecuta como root en cada arranque de Omarchy). Lo instala install.sh refind.
+#   1. Si la BIOS borró la entrada EFI de rEFInd (pérdida de NVRAM: 2026-11-03), la RECREA desde el ESP.
+#   2. Mantiene rEFInd primero en el orden de arranque (Windows y algunas BIOS se ponen primeras).
+#   3. Guarda una copia de `efibootmgr -v` (último estado sano) y, si reparó algo, deja una marca
+#      que el gancho de escritorio convierte en aviso.
+# Solo escribe en la NVRAM si hace falta. Variables de prueba: EFIBOOTMGR, ESP, STATE_DIR, REFIND_DISK, REFIND_PART.
 set -euo pipefail
-out=$(efibootmgr)
-num=$(awk 'tolower($0) ~ /refind_x64\.efi/ {sub(/^Boot/, "", $1); sub(/\*$/, "", $1); print $1; exit}' <<<"$out")
+EFIBOOTMGR=${EFIBOOTMGR:-efibootmgr}
+ESP=${ESP:-/boot}
+STATE_DIR=${STATE_DIR:-/var/lib/omarchy/refind-guard}
+LOADER='\EFI\refind\refind_x64.efi'
+mkdir -p "$STATE_DIR"
+chmod 755 "$STATE_DIR"
+
+mark() { # marca legible por el usuario: qué pasó
+  printf '%s %s\n' "$(date '+%F %T')" "$*" >"$STATE_DIR/repaired"
+  chmod 644 "$STATE_DIR/repaired"
+  echo "refind-bootorder: $*"
+}
+
+bootnum() {
+  awk 'tolower($0) ~ /refind_x64\.efi/ {sub(/^Boot/, "", $1); sub(/\*$/, "", $1); print $1; exit}' <<<"$1"
+}
+
+out=$("$EFIBOOTMGR")
+num=$(bootnum "$out")
+
 if [[ -z $num ]]; then
-  echo "refind-bootorder: no hay entrada EFI de rEFInd; nada que hacer"
-  exit 0
+  if [[ ! -f $ESP/EFI/refind/refind_x64.efi ]]; then
+    mark "falta la entrada EFI de rEFInd y tampoco está en el ESP: ejecuta sudo contrib/omarchy/boot/install.sh refind"
+    exit 0
+  fi
+  disk=${REFIND_DISK:-}
+  part=${REFIND_PART:-}
+  if [[ -z $disk || -z $part ]]; then
+    src=$(findmnt -no SOURCE "$ESP")
+    disk=/dev/$(lsblk -no PKNAME "$src")
+    part=$(lsblk -no PARTN "$src" | tr -d ' ')
+  fi
+  "$EFIBOOTMGR" --create --disk "$disk" --part "$part" --label rEFInd --loader "$LOADER" --unicode >/dev/null
+  out=$("$EFIBOOTMGR")
+  num=$(bootnum "$out")
+  [[ -n $num ]] || {
+    mark "no se pudo recrear la entrada EFI de rEFInd"
+    exit 1
+  }
+  mark "la BIOS había borrado la entrada de rEFInd: recreada como Boot$num (revisa si la NVRAM se reinició: pila CR2032)"
 fi
+
 order=$(awk -F': ' '/^BootOrder:/ {print $2}' <<<"$out")
 first=${order%%,*}
 if [[ ${first^^} == "${num^^}" ]]; then
   echo "refind-bootorder: rEFInd (Boot$num) ya es el primero ($order)"
-  exit 0
+else
+  rest=$(tr ',' '\n' <<<"$order" | grep -vix "$num" | paste -sd, -)
+  new=$num${rest:+,$rest}
+  "$EFIBOOTMGR" --bootorder "$new" >/dev/null
+  echo "refind-bootorder: orden de arranque $order → $new"
 fi
-rest=$(tr ',' '\n' <<<"$order" | grep -vix "$num" | paste -sd, -)
-new=$num${rest:+,$rest}
-efibootmgr --bootorder "$new" >/dev/null
-echo "refind-bootorder: orden de arranque $order → $new"
+
+"$EFIBOOTMGR" -v >"$STATE_DIR/efibootmgr.last" 2>&1 || true
+chmod 644 "$STATE_DIR/efibootmgr.last"

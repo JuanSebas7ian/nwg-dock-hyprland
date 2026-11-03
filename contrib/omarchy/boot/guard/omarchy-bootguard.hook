@@ -1,0 +1,16 @@
+#!/bin/bash
+# Hook post-boot de Omarchy: avisa en el escritorio si la guardia del arranque (refind-bootorder, root)
+# tuvo que reparar o no pudo reparar la entrada EFI de rEFInd. Avisa una sola vez por marca.
+mark=/var/lib/omarchy/refind-guard/repaired
+seen=${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-bootguard.seen
+[[ -s $mark ]] || exit 0
+[[ -f $seen ]] && cmp -s "$mark" "$seen" && exit 0
+msg=$(cat "$mark")
+if command -v omarchy-notification-send > /dev/null; then
+  omarchy-notification-send -u critical -g 󰍛 "Arranque: la guardia reparó la NVRAM" "$msg" || true
+else
+  notify-send -u critical "Arranque: la guardia reparó la NVRAM" "$msg" || true
+fi
+mkdir -p "$(dirname "$seen")"
+cp "$mark" "$seen"
+exit 0

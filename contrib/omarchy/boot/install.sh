@@ -32,6 +32,7 @@ DROPIN=/etc/mkinitcpio.conf.d/zz-claude-tpm2.conf
 NOKMS=/etc/mkinitcpio.conf.d/zz-claude-nokms.conf
 GUARD=/usr/local/lib/omarchy/refind-bootorder
 GUARD_UNIT=/etc/systemd/system/refind-bootorder.service
+GUARD_STATE=/var/lib/omarchy/refind-guard
 KERNEL_PARAM=${KERNEL_PARAM:-/home/juansebas7ian/.claude/skills/omarchy-hardware/scripts/kernel-param.sh}
 BACKUPS=/etc/omarchy-backups
 STAMP=$(date +%Y%m%d-%H%M%S)
@@ -103,6 +104,15 @@ install_refind() {
   systemctl daemon-reload
   systemctl enable refind-bootorder.service
   "$GUARD"
+  # aviso de escritorio si la guardia tuvo que reparar la NVRAM (gancho del usuario que ejecutó sudo)
+  if [[ -n ${SUDO_USER:-} ]]; then
+    local uh hookdir
+    uh=$(getent passwd "$SUDO_USER" | cut -d: -f6)
+    hookdir=$uh/.config/omarchy/hooks/post-boot.d
+    install -d -o "$SUDO_USER" -g "$SUDO_USER" "$hookdir"
+    install -m 755 -o "$SUDO_USER" -g "$SUDO_USER" "$HERE/guard/omarchy-bootguard.hook" "$hookdir/omarchy-bootguard.hook"
+    say "aviso de escritorio: $hookdir/omarchy-bootguard.hook"
+  fi
   efibootmgr | sed -n '1,8p'
 }
 
@@ -111,6 +121,8 @@ remove_refind() {
   local num
   systemctl disable refind-bootorder.service 2>/dev/null || true
   rm -f "$GUARD_UNIT" "$GUARD"
+  rm -rf "$GUARD_STATE"
+  [[ -n ${SUDO_USER:-} ]] && rm -f "$(getent passwd "$SUDO_USER" | cut -d: -f6)/.config/omarchy/hooks/post-boot.d/omarchy-bootguard.hook"
   systemctl daemon-reload
   num=$(refind_bootnum)
   if [[ -n $num ]]; then
@@ -295,6 +307,8 @@ check() {
   efibootmgr 2>/dev/null | sed -n '1,8p' || true
   echo "== rEFInd"
   systemctl is-enabled refind-bootorder.service 2>/dev/null || echo "guardia: no instalada"
+  if [[ -s $GUARD_STATE/repaired ]]; then echo "última reparación de la guardia: $(cat "$GUARD_STATE/repaired")"; else echo "guardia: sin reparaciones registradas"; fi
+  efibootmgr 2>/dev/null | grep -qi refind_x64 && echo "entrada EFI de rEFInd: presente" || echo "AVISO: sin entrada EFI de rEFInd (se recrea en el próximo arranque, o: sudo $0 refind)"
   echo "== TPM2"
   [[ -f $DROPIN ]] && echo "hooks systemd: $DROPIN" || echo "hooks: los de Omarchy (busybox, encrypt)"
   [[ -f /etc/limine-entry-tool.d/claude-tpm2.conf ]] && cat /etc/limine-entry-tool.d/claude-tpm2.conf | grep -v '^#' || echo "sin rd.luks.name en la línea del kernel"

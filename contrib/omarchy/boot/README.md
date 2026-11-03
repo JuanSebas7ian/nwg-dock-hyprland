@@ -24,8 +24,14 @@ initramfs (systemd) → sd-encrypt → llave del TPM2 → sin contraseña
 
 - **Limine no se toca**: sigue siendo el gestor de los snapshots (`limine-snapper-sync`) y el respaldo.
   Si rEFInd fallara, el firmware pasa a la siguiente entrada (Limine) o se elige con F8.
-- `refind-bootorder.service` (cada arranque) vuelve a poner rEFInd primero si Windows o la BIOS
-  cambian el orden. Solo escribe en la NVRAM si hace falta.
+- `refind-bootorder.service` (cada arranque, root) es una **guardia**: (1) si la BIOS borró la entrada EFI de
+  rEFInd (pérdida de NVRAM, visto el 2026-11-03) la recrea desde el ESP; (2) vuelve a poner rEFInd primero si
+  Windows o la BIOS cambian el orden; (3) guarda `efibootmgr -v` en `/var/lib/omarchy/refind-guard/` y, si
+  reparó algo, deja la marca `repaired` que `omarchy-bootguard.hook` (post-boot del usuario) muestra como aviso
+  crítico. Solo escribe en la NVRAM si hace falta. Prueba: `tests/test-guard.sh` (efibootmgr simulado).
+  **Límite:** corre desde Linux. Si la NVRAM se reinicia y el firmware elige Windows, ese arranque entra a
+  Windows; la guardia repara en el siguiente arranque de Omarchy (F8 → "UEFI OS" o apagar y elegir Omarchy).
+  Una NVRAM que se pierde sola suele ser la pila CR2032 de la placa.
 - Limine no muestra íconos (es un menú de texto); por eso rEFInd va delante.
 - El paquete `refind` no actualiza el ESP solo: tras una versión nueva, `install.sh refind` otra vez.
 
