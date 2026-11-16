@@ -1,7 +1,7 @@
 // omarchy-cloud: backend of the juansebas7ian.cloud bar widget. Prints JSON.
 //
 //	omarchy-cloud status                  Drive, iCloud, Google Photos and Dropbox in one object
-//	omarchy-cloud gdrive status|mount|unmount|refresh|heal|reauth
+//	omarchy-cloud gdrive status|mount|unmount|refresh|heal|reauth|reconnect
 //	omarchy-cloud icloud status|ls [DIR]|keep PATH|mount|unmount|photos-mount|photos-unmount|refresh
 package main
 
@@ -36,8 +36,10 @@ func main() {
 			out(d.Heal())
 		case "reauth":
 			out(d.Reauth())
+		case "reconnect":
+			out(d.ReauthNow())
 		default:
-			out(cloud.M{"error": "usage: omarchy-cloud gdrive status|mount|unmount|refresh|heal|reauth"})
+			out(cloud.M{"error": "usage: omarchy-cloud gdrive status|mount|unmount|refresh|heal|reauth|reconnect"})
 			os.Exit(2)
 		}
 	case "icloud":

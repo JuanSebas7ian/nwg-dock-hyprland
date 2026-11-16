@@ -17,7 +17,8 @@ func exists(p string) bool { _, err := statPath(p); return err == nil }
 func (d Drive) Status() M {
 	res := M{"service": ServiceState(d.Service), "mounted": IsMount(d.Mount), "mountpoint": d.Mount,
 		"rc": false, "cache": M{}, "transfers": []M{}, "queue": []M{}, "speed": 0, "errors": 0,
-		"quota": cachedAbout(d.Remote, filepath.Join(d.Cache, "quota.json"), true), "recent": []M{}}
+		"needsAuth": d.needsAuth(),
+		"quota":     cachedAbout(d.Remote, filepath.Join(d.Cache, "quota.json"), true), "recent": []M{}}
 	if exists(d.Sock) {
 		if _, err := rcStats(d.Sock, res, true); err != nil {
 			res["rcError"] = err.Error()

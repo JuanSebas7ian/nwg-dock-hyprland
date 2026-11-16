@@ -13,6 +13,10 @@ import (
 // sign-in does not open the browser every few minutes.
 const ReauthEvery = 6 * 3600
 
+// RetryAfterTimeout is how soon the automatic sign-in tries again when the window was
+// opened but nobody finished it (away from the PC), instead of waiting ReauthEvery.
+const RetryAfterTimeout = 45 * 60
+
 // IsAuthError tells a withdrawn or expired Google permission (rclone 401 / invalid_grant)
 // from a network problem: only the first deserves a sign-in window.
 func IsAuthError(out string) bool {
@@ -47,6 +51,47 @@ func (d Drive) writeStamp(ts int64) {
 	_ = os.WriteFile(d.stamp(), b, 0o600)
 }
 
+func (d Drive) authFile() string {
+	return filepath.Join(stateHome(), "omarchy-cloud", "gdrive-auth.json")
+}
+
+// setAuth records whether Google currently refuses the saved login, so the widget can
+// show a one-click reconnect without probing the network on every refresh.
+func (d Drive) setAuth(bad bool, detail string) {
+	_ = os.MkdirAll(filepath.Dir(d.authFile()), 0o755)
+	if len(detail) > 300 {
+		detail = detail[:300]
+	}
+	b, _ := json.Marshal(map[string]any{"needsAuth": bad, "detail": detail, "ts": time.Now().Unix()})
+	_ = os.WriteFile(d.authFile(), b, 0o600)
+}
+
+func (d Drive) needsAuth() bool {
+	var v struct {
+		NeedsAuth bool `json:"needsAuth"`
+	}
+	if b, err := os.ReadFile(d.authFile()); err == nil {
+		_ = json.Unmarshal(b, &v)
+	}
+	return v.NeedsAuth
+}
+
+// ReauthNow is the widget button: start the Google sign-in right away (ignores the
+// throttle) in its own unit so the panel does not wait for it.
+func (d Drive) ReauthNow() M {
+	exe, err := os.Executable()
+	if err != nil {
+		return M{"ok": false, "error": err.Error()}
+	}
+	_ = exec.Command("systemctl", "--user", "stop", "omarchy-gdrive-reauth.service").Run()
+	_ = exec.Command("systemctl", "--user", "reset-failed", "omarchy-gdrive-reauth.service").Run()
+	if err := exec.Command("systemd-run", "--user", "--collect", "--quiet", "--unit=omarchy-gdrive-reauth", exe, "gdrive", "reauth").Run(); err != nil {
+		return M{"ok": false, "error": err.Error()}
+	}
+	d.writeStamp(time.Now().Unix())
+	return M{"ok": true, "action": "reauth"}
+}
+
 func notify(title, body string) {
 	_ = exec.Command("notify-send", "-a", "Google Drive", "-i", "folder-cloud", title, body).Run()
 }
@@ -70,6 +115,7 @@ func (d Drive) Probe() (ok, auth bool, detail string) {
 // configured, open the Google sign-in by itself (at most every ReauthEvery).
 func (d Drive) Heal() M {
 	ok, auth, detail := d.Probe()
+	d.setAuth(auth, detail)
 	switch {
 	case ok:
 		return M{"ok": true, "action": "none"}
@@ -101,7 +147,9 @@ func (d Drive) Reauth() M {
 		if err != nil {
 			msg = err.Error()
 		}
-		notify("Google Drive sign-in failed", "Will try again later. "+msg)
+		// Nobody finished the window: try again soon, not in 6 h.
+		d.writeStamp(time.Now().Unix() - ReauthEvery + RetryAfterTimeout)
+		notify("Google Drive sign-in failed", "Will try again in 45 min, or press Reconnect in the Cloud widget.")
 		return M{"ok": false, "error": msg}
 	}
 	if ok, _, detail := d.Probe(); !ok {
@@ -112,6 +160,7 @@ func (d Drive) Reauth() M {
 	_ = exec.Command("systemctl", "--user", "restart", d.Service).Run()
 	_ = exec.Command("systemctl", "--user", "reset-failed", "omarchy-backup.service").Run()
 	_ = exec.Command("systemctl", "--user", "start", "--no-block", "omarchy-backup.service").Run()
+	d.setAuth(false, "")
 	notify("Google Drive connected again", "The mount and the backup are running.")
 	return M{"ok": true}
 }

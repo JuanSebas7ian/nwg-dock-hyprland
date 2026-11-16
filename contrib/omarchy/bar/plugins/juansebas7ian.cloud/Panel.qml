@@ -47,7 +47,7 @@ Panel {
   readonly property bool gdMounted: !!gd && !!gd.mounted
   readonly property int gdPending: (gdCache.uploadsInProgress || 0) + (gdCache.uploadsQueued || 0)
   readonly property bool gdSyncing: gdPending > 0 || (!!gd && (gd.transfers || []).length > 0)
-  readonly property bool gdFailing: !!gd && ((gdCache.erroredFiles || 0) > 0 || gd.service === "failed" || !!gd.error)
+  readonly property bool gdFailing: !!gd && ((gdCache.erroredFiles || 0) > 0 || gd.service === "failed" || !!gd.error || !!gd.needsAuth)
   // iCloud
   readonly property var ic: st ? st.icloud : null
   readonly property var icCache: ic ? (ic.cache || {}) : {}
@@ -77,7 +77,7 @@ Panel {
   readonly property var issues: {
     var out = []
     if (!st) return out
-    if (gdFailing) out.push({ tab: "drive", level: "crit", text: "Google Drive: " + ((gdCache.erroredFiles || 0) > 0 ? gdCache.erroredFiles + " file(s) failed to upload" : gd.service === "failed" ? "the mount service failed" : gd.error) })
+    if (gdFailing) out.push({ tab: "drive", level: "crit", text: "Google Drive: " + ((gdCache.erroredFiles || 0) > 0 ? gdCache.erroredFiles + " file(s) failed to upload" : gd.needsAuth ? "sign in again (Reconnect in the Drive tab)" : gd.service === "failed" ? "the mount service failed" : gd.error) })
     if (icAuthExpired) out.push({ tab: "icloud", level: "crit", text: "iCloud: Apple's sign-in expired. Renew it (2FA code)." })
     else if (icAuthSoon) out.push({ tab: "icloud", level: "warn", text: "iCloud: Apple's sign-in expires in " + Math.max(0, Math.floor(icDaysLeft)) + " day(s)." })
     else if (icFailing) out.push({ tab: "icloud", level: "crit", text: "iCloud: " + ((icCache.erroredFiles || 0) > 0 ? icCache.erroredFiles + " file(s) failed to upload" : "the mount service failed") })

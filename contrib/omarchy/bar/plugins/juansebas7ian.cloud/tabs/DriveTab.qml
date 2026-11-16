@@ -34,6 +34,18 @@ Column {
     }
   }
   Notice {
+    visible: !!tab.gd && !!tab.gd.needsAuth
+    level: "crit"
+    text: "Google withdrew the Drive permission (it expires every 7 days while the Google app is in Testing). Reconnect to mount Drive again."
+  }
+  ActionRow {
+    visible: !!tab.gd && !!tab.gd.needsAuth
+    icon: "󰑓"
+    label: "Reconnect Google Drive"
+    hint: "Opens the Google sign-in; one click there, then it mounts by itself"
+    onActivated: tab.cloud.act("gdrive", ["reconnect"])
+  }
+  Notice {
     visible: !!tab.cloud && tab.cloud.gdFailing || (!!tab.gd && (tab.gd.lastError || "") !== "")
     level: "crit"
     text: !tab.gd ? "" : ((tab.cache.erroredFiles || 0) > 0 ? tab.cache.erroredFiles + " file(s) failed to upload. " : "")
