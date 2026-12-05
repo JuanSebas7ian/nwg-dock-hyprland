@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Weekly purge of regenerable junk (no root). Safe by design: only caches and
+# tool versions that nothing references; models, venvs and snapshots are never touched.
+set -u
+LOG="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-maintenance/junk-purge.log"
+mkdir -p "$(dirname "$LOG")"
+free_before=$(df -B1 --output=avail / | tail -1)
+{
+  echo "== $(date -Is)"
+  command -v mise >/dev/null && { mise prune -y 2>&1 | tail -1; mise cache clear 2>&1 | tail -1; }
+  command -v uv >/dev/null && uv cache prune 2>&1 | tail -1
+  command -v npm >/dev/null && npm cache verify >/dev/null 2>&1
+  # caches that regenerate themselves: only files untouched for 30+ days
+  for d in "$HOME/.cache/google-chrome" "$HOME/.cache/thumbnails" "$HOME/.cache/tracker3" \
+           "$HOME/.cache/ag-ide-build" "$HOME/.cache/yay"; do
+    [ -d "$d" ] && find "$d" -xdev -type f -atime +30 -delete 2>/dev/null
+    [ -d "$d" ] && find "$d" -xdev -mindepth 1 -type d -empty -delete 2>/dev/null
+  done
+  free_after=$(df -B1 --output=avail / | tail -1)
+  echo "freed: $(( (free_after - free_before) / 1048576 )) MiB"
+} >>"$LOG" 2>&1
+tail -n 400 "$LOG" >"$LOG.tmp" && mv "$LOG.tmp" "$LOG"

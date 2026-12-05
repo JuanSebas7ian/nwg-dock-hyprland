@@ -1,0 +1,8 @@
+[Unit]
+Description=Purge regenerable junk (mise versions, caches)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/omarchy-junk-purge
+Nice=19
+IOSchedulingClass=idle

@@ -33,6 +33,12 @@ main() {
     n=$(sudo snapper -c home create -p -d "stable $TODAY: maintenance") \
         && echo "home=$n" >>"$MAN/snapshots.txt" || { echo "snapshot home fallo"; fails=$((fails + 1)); }
     echo "snapshots: $(tr '\n' ' ' <"$MAN/snapshots.txt")"
+    # prune: keep the 2 newest "stable ...: maintenance" snapshots per config, drop the older ones
+    for cfg in root home; do
+        old_ids=$(sudo snapper -c "$cfg" --csvout --separator ' ' list --columns number,description \
+            | awk '/stable [0-9-]+: maintenance/ {print $1}' | sort -n | head -n -2)
+        [ -n "$old_ids" ] && { echo "borro snapshots estables viejos de $cfg: $old_ids"; sudo snapper -c "$cfg" delete $old_ids; }
+    done
 
     pacman -Q >"$MAN/pacman-Q.txt" || { echo "pacman -Q fallo"; fails=$((fails + 1)); }
     uname -r >"$MAN/kernel.txt" || fails=$((fails + 1))
