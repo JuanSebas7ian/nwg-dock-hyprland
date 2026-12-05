@@ -97,18 +97,27 @@ type Generation struct {
 	When                           time.Time
 	Model                          string
 	In, Out, CacheRead, CacheWrite int
+	// StepIdx is the "last_step_index" label (newer builds drop the timestamp
+	// from the row; the step's own metadata carries it). -1 when absent.
+	StepIdx int
 }
 
 // ParseGeneration reads a gen_metadata protobuf: field 1 -> 4 = ModelUsageStats
 // (2 input, 3 output, 4 cache write, 5 cache read), 1 -> 19 = model, 1 -> 9 -> 4 -> 1 = time.
 func ParseGeneration(blob []byte) (Generation, bool) {
-	meta, ok := pbFirst(blob, 1, 2)
-	if !ok {
-		return Generation{}, false
+	g, hasTime, ok := parseGen(blob)
+	return g, ok && hasTime
+}
+
+// parseGen is ParseGeneration that also accepts rows without a timestamp.
+func parseGen(blob []byte) (g Generation, hasTime, ok bool) {
+	meta, found := pbFirst(blob, 1, 2)
+	if !found {
+		return Generation{}, false, false
 	}
-	usage, ok := pbFirst(meta.bytes, 4, 2)
-	if !ok {
-		return Generation{}, false
+	usage, found := pbFirst(meta.bytes, 4, 2)
+	if !found {
+		return Generation{}, false, false
 	}
 	u := map[int]int{}
 	fs, _ := pbFields(usage.bytes)
@@ -117,24 +126,67 @@ func ParseGeneration(blob []byte) (Generation, bool) {
 			u[f.num] = int(f.varint)
 		}
 	}
-	g := Generation{Model: "unknown", In: u[2], Out: u[3], CacheRead: u[5], CacheWrite: u[4]}
+	g = Generation{Model: "unknown", In: u[2], Out: u[3], CacheRead: u[5], CacheWrite: u[4], StepIdx: -1}
 	if m, ok := pbFirst(meta.bytes, 19, 2); ok && len(m.bytes) > 0 {
 		g.Model = string(m.bytes)
 	}
-	timing, ok := pbFirst(meta.bytes, 9, 2)
-	if !ok {
-		return g, false
+	if all, _ := pbFields(meta.bytes); len(all) > 0 {
+		var key string
+		for _, f := range all {
+			if f.num != 20 || f.wire != 2 {
+				continue
+			}
+			k, _ := pbFirst(f.bytes, 1, 2)
+			v, _ := pbFirst(f.bytes, 2, 2)
+			key = string(k.bytes)
+			if key == "last_step_index" {
+				if n, err := strconv.Atoi(string(v.bytes)); err == nil {
+					g.StepIdx = n
+				}
+			}
+		}
 	}
-	stamp, ok := pbFirst(timing.bytes, 4, 2)
-	if !ok {
-		return g, false
+	if timing, ok := pbFirst(meta.bytes, 9, 2); ok {
+		if stamp, ok := pbFirst(timing.bytes, 4, 2); ok {
+			if sec, ok := pbFirst(stamp.bytes, 1, 0); ok {
+				g.When = time.Unix(int64(sec.varint), 0)
+				return g, true, true
+			}
+		}
 	}
-	sec, ok := pbFirst(stamp.bytes, 1, 0)
-	if !ok {
-		return g, false
+	return g, false, true
+}
+
+// stepTimes maps step idx -> time from steps.metadata (field 1 -> 1 = seconds).
+func stepTimes(db string) (map[int]time.Time, time.Time) {
+	out := map[int]time.Time{}
+	var latest time.Time
+	rows, err := SQLite(db, "SELECT idx, hex(substr(metadata,1,40)) AS h FROM steps WHERE metadata IS NOT NULL")
+	if err != nil {
+		return out, latest
 	}
-	g.When = time.Unix(int64(sec.varint), 0)
-	return g, true
+	for _, r := range rows {
+		h, _ := r["h"].(string)
+		b, err := hex.DecodeString(h)
+		if err != nil {
+			continue
+		}
+		// only the first 40 bytes are read: field 1 (length-prefixed) opens with the seconds
+		m, ok := pbFirst(b, 1, 2)
+		if !ok {
+			continue
+		}
+		sec, ok := pbFirst(m.bytes, 1, 0)
+		if !ok {
+			continue
+		}
+		t := time.Unix(int64(sec.varint), 0)
+		out[num(r["idx"])] = t
+		if t.After(latest) {
+			latest = t
+		}
+	}
+	return out, latest
 }
 
 // AntigravityStats reads every conversation database.
@@ -149,15 +201,37 @@ func AntigravityStats(roots []string, now time.Time) *Stats {
 				continue
 			}
 			session := filepath.Base(root) + ":" + strings.TrimSuffix(filepath.Base(db), ".db")
+			var steps map[int]time.Time
+			var latest time.Time
 			for _, r := range rows {
 				h, _ := r["h"].(string)
 				b, err := hex.DecodeString(h)
 				if err != nil {
 					continue
 				}
-				if g, ok := ParseGeneration(b); ok {
-					s.Add(session, g.When, g.Model, g.In, g.Out, g.CacheRead, g.CacheWrite)
+				g, hasTime, ok := parseGen(b)
+				if !ok {
+					continue
 				}
+				if !hasTime { // newer builds: take the time from the step, else the newest step, else the file
+					if steps == nil {
+						steps, latest = stepTimes(db)
+						if latest.IsZero() {
+							if fi, err := os.Stat(db); err == nil {
+								latest = fi.ModTime()
+							}
+						}
+					}
+					if t, found := steps[g.StepIdx]; found {
+						g.When = t
+					} else {
+						g.When = latest
+					}
+					if g.When.IsZero() {
+						continue
+					}
+				}
+				s.Add(session, g.When, g.Model, g.In, g.Out, g.CacheRead, g.CacheWrite)
 			}
 		}
 	}
@@ -228,7 +302,17 @@ func languageServers() []langServer {
 			continue
 		}
 		args := strings.Split(string(raw), "\x00")
-		if len(args) == 0 || !strings.Contains(filepath.Base(args[0]), "language_server") {
+		base := ""
+		if len(args) > 0 {
+			base = filepath.Base(args[0])
+		}
+		if base == "agy" { // newer builds: the language server lives in the agy hub; its token is in the environment
+			if tok := envToken(d.Name()); tok != "" {
+				out = append(out, langServer{pid, tok})
+			}
+			continue
+		}
+		if !strings.Contains(base, "language_server") {
 			continue
 		}
 		token := ""
@@ -244,6 +328,19 @@ func languageServers() []langServer {
 		}
 	}
 	return out
+}
+
+func envToken(pid string) string {
+	raw, err := os.ReadFile("/proc/" + pid + "/environ")
+	if err != nil {
+		return ""
+	}
+	for _, kv := range strings.Split(string(raw), "\x00") {
+		if v, ok := strings.CutPrefix(kv, "ANTIGRAVITY_SERVER_CSRF_TOKEN="); ok {
+			return v
+		}
+	}
+	return ""
 }
 
 var portRe = regexp.MustCompile(`:(\d+)$`)
