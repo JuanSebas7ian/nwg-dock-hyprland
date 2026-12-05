@@ -807,3 +807,22 @@ func TestMergeOllamaKeepsUserNamesExtraKeysAndTheFile(t *testing.T) {
 		t.Fatal("provider not created")
 	}
 }
+
+func TestLMStudioNotLaunched(t *testing.T) {
+	st := LMStudio(context.Background(), t.TempDir())
+	if st.Launched || st.Server || st.LMS != "" || len(st.Models) != 0 {
+		t.Fatalf("a fresh home must look unused: %+v", st)
+	}
+}
+
+func TestLMStudioFindsModels(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".lmstudio", "models", "pub", "repo")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "m-Q4_K_M.gguf"), make([]byte, 10), 0o644)
+	os.WriteFile(filepath.Join(dir, "mmproj-F16.gguf"), make([]byte, 10), 0o644)
+	st := LMStudio(context.Background(), home)
+	if !st.Launched || len(st.Models) != 1 || st.Models[0].ID != "pub/repo/m-Q4_K_M" || st.Models[0].Size != 10 {
+		t.Fatalf("got %+v", st)
+	}
+}

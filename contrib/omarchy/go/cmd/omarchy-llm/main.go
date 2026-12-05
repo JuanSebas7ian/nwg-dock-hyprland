@@ -208,6 +208,7 @@ func (a *app) status(ctx context.Context) map[string]any {
 		"llama": map[string]any{"running": routerUp, "endpoint": fmt.Sprintf("http://%s:%d/v1", a.cfg.Host, a.cfg.Port),
 			"models": rows, "pendingRestart": routerUp && pendErr == nil, "defaultModel": a.cfg.DefaultModel},
 		"ollama":    a.ollama.Status(ctx),
+		"lmstudio":  llm.LMStudio(ctx, a.home),
 		"config":    a.cfg,
 		"settable":  llm.Settable,
 		"modelsDir": a.cfg.ModelsDir,
@@ -297,6 +298,18 @@ func (a *app) run(ctx context.Context, cmd string, args []string) int {
 		jsonout.Print(a.sync(ctx, true))
 	case "config":
 		jsonout.Print(map[string]any{"config": a.cfg, "settable": llm.Settable, "path": a.cfgPath})
+	case "lmstudio-server": // start|stop through LM Studio's own CLI (exists after its first run)
+		lms := llm.LMStudio(ctx, a.home).LMS
+		if lms == "" {
+			return fail(errors.New("open LM Studio once so it installs its lms command"))
+		}
+		if v := arg(args, 0); v != "start" && v != "stop" {
+			return fail(errors.New("lmstudio-server needs start or stop"))
+		}
+		if out, err := exec.CommandContext(ctx, lms, "server", args[0]).CombinedOutput(); err != nil {
+			return fail(fmt.Errorf("lms server %s: %s", args[0], strings.TrimSpace(string(out))))
+		}
+		jsonout.OK(nil)
 	case "ollama-search":
 		res, err := llm.SearchOllama(ctx, &http.Client{Timeout: 10 * time.Second}, "https://ollama.com", arg(args, 0))
 		if err != nil {

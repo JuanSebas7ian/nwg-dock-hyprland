@@ -25,6 +25,8 @@ Panel {
   property var info: null
   readonly property var llama: info ? info.llama : null
   readonly property var ollama: info ? info.ollama : null
+  readonly property var lms: info ? info.lmstudio : null
+  readonly property string modelsDirText: info && info.modelsDir ? info.modelsDir : "~/ai/models/gguf"
   readonly property var cfg: info ? info.config : null
   readonly property var gpu: info && info.gpu ? info.gpu : null
   readonly property var loadedModels: llama ? (llama.models || []).filter(function(m) { return m.status === "loaded" || m.status === "loading" }) : []
@@ -329,6 +331,7 @@ Panel {
         else if (t === "4") root.tab = "hf"
         else if (t === "5") root.tab = "pi"
         else if (t === "6") root.tab = "settings"
+        else if (t === "7") root.tab = "lmstudio"
       }
 
       Flickable {
@@ -375,6 +378,7 @@ Panel {
             Chip { label: "Installed"; on: root.tab === "installed"; onClicked: root.tab = "installed" }
             Chip { label: "llama.cpp" + (root.cfg && root.cfg.defaultBackend === "llama" ? " ★" : ""); on: root.tab === "llama"; onClicked: root.tab = "llama" }
             Chip { label: "Ollama" + (root.cfg && root.cfg.defaultBackend === "ollama" ? " ★" : ""); on: root.tab === "ollama"; onClicked: root.tab = "ollama" }
+            Chip { label: "LM Studio"; on: root.tab === "lmstudio"; onClicked: root.tab = "lmstudio" }
             Chip { label: "Hugging Face"; on: root.tab === "hf"; onClicked: root.tab = "hf" }
             Chip { label: "Pi"; on: root.tab === "pi"; onClicked: root.tab = "pi" }
             Chip { label: "Settings"; on: root.tab === "settings"; onClicked: root.tab = "settings" }
@@ -563,6 +567,61 @@ Panel {
               width: parent.width
               text: "Agents (opencode, pi) see every model here; the one they pick loads by itself and unloads after "
                 + (root.cfg ? Math.round(root.cfg.idleSeconds / 60) : 15) + " min idle."
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+          }
+
+          // ============================================== LM Studio
+          Column {
+            visible: root.tab === "lmstudio"
+            width: parent.width
+            spacing: Style.space(6)
+            Text {
+              width: parent.width
+              text: !root.lms ? "" : !root.lms.installed ? "LM Studio is not installed (yay -S lmstudio-bin)"
+                : "LM Studio " + (root.lms.version || "") + " · " + (root.lms.server ? "server on " + root.lms.endpoint
+                  : root.lms.appOpen ? "app open, server off" : root.lms.launched ? "closed" : "never opened")
+              color: root.lms && root.lms.installed ? root.foreground : root.urgent
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+            Text {
+              visible: !!root.lms && root.lms.installed
+              width: parent.width
+              text: !root.lms ? "" : !root.lms.launched ? "Open it once: it creates ~/.lmstudio and its lms command. It is a desktop app, not a service: it uses the GPU only while a model is loaded there, so unload it before agents use llama.cpp (12 GB VRAM)."
+                : "A separate model folder from llama.cpp (" + root.lms.modelsDir + "); in LM Studio > Settings > Models Directory you can point it at " + root.modelsDirText + " to avoid duplicates."
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+            RowLayout {
+              visible: !!root.lms && root.lms.installed
+              width: parent.width
+              spacing: Style.space(6)
+              Chip { label: "Open app"; on: false; onClicked: { if (root.bar) root.bar.run("uwsm-app -- lm-studio"); root.close() } }
+              Chip { visible: !!root.lms && root.lms.lms !== undefined && root.lms.lms !== ""; label: root.lms && root.lms.server ? "Stop server" : "Start server"; on: false
+                onClicked: root.act(["lmstudio-server", root.lms.server ? "stop" : "start"], root.lms.server ? "LM Studio server stopped" : "LM Studio server started") }
+            }
+            Repeater {
+              model: root.lms ? root.lms.models : []
+              ModelRow {
+                required property var modelData
+                width: parent.width
+                title: modelData.id + (modelData.loaded ? "  ●" : "")
+                meta: [modelData.type, modelData.arch, modelData.quant, modelData.size ? root.fmtBytes(modelData.size) : "", modelData.loaded ? "loaded" : ""]
+                  .filter(function(s) { return s }).join(" · ")
+                actions: []
+              }
+            }
+            Text {
+              visible: !!root.lms && root.lms.installed && root.lms.models.length === 0
+              width: parent.width
+              text: "No models yet. Download them inside LM Studio (Discover) or reuse the GGUFs from the Hugging Face tab."
               color: root.dim
               font.family: root.fontFamily
               font.pixelSize: Style.font.caption
