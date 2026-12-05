@@ -8,7 +8,7 @@ Plan completo en `PLAN.md`. Flujo: implementa Sonnet, evalúa Opus, snapshot "es
 |---|---|
 | S0 / S1 | Snapshot snapper `pre` / `post` (el número queda en `~/.local/state/omarchy-maintenance/`) |
 | 1 | TRIM a través de LUKS2: `cryptsetup refresh --allow-discards --persistent root` (pide la frase de LUKS), `fstrim.timer`, `fstrim -v /` |
-| 2 | `PACCACHE_ARGS='-k3'` + `paccache.timer` + limpieza inicial |
+| 2 | `PACCACHE_ARGS='-k2'` + `paccache.timer` + limpieza inicial |
 | 3 | `btrfs-scrub@-.timer` (scrub mensual de `/` y `/home`) |
 | 4 | `smartmontools`, `/etc/smartd.conf` y `/usr/local/lib/omarchy/smartd-notify` (copia de `smart-notify`: log + notificación crítica); valida con `smartd -q onecheck` y baja a un conjunto de directivas menor si smartd rechaza alguna |
 | 5 | Quita `drive-bin-debug` y `gdrive-debug` si siguen huérfanos |

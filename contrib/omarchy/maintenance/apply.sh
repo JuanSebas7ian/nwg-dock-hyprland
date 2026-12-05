@@ -57,7 +57,7 @@ NEED_WORK=0; S0_TAKEN=0; S1_TAKEN=0
 chk_S0() { [ -s "$STATE/pre-number" ] && { [ "$NEED_WORK" -eq 0 ] || [ "$S0_TAKEN" -eq 1 ]; }; }
 chk_S1() { [ -s "$STATE/post-number" ] && { [ "$NEED_WORK" -eq 0 ] || [ "$S1_TAKEN" -eq 1 ]; }; }
 chk_1() { [ "$(root_discard)" -gt 0 ] && unit_ok fstrim.timer; }
-chk_2() { grep -q "^PACCACHE_ARGS='-k3'" /etc/conf.d/pacman-contrib 2>/dev/null && unit_ok paccache.timer; }
+chk_2() { grep -q "^PACCACHE_ARGS='-k2'" /etc/conf.d/pacman-contrib 2>/dev/null && unit_ok paccache.timer; }
 chk_3() { unit_ok 'btrfs-scrub@-.timer'; }
 chk_4() {
     command -v smartd >/dev/null 2>&1 || return 1
@@ -103,9 +103,9 @@ do_1() {
     rt fstrim -v / || return 1
 }
 do_2() {
-    if ! grep -q "^PACCACHE_ARGS='-k3'" /etc/conf.d/pacman-contrib 2>/dev/null; then
+    if ! grep -q "^PACCACHE_ARGS='-k2'" /etc/conf.d/pacman-contrib 2>/dev/null; then
         rt cp -a /etc/conf.d/pacman-contrib "/etc/conf.d/pacman-contrib.bak.$DATE" || return 1
-        rt sed -i "s/^PACCACHE_ARGS=.*/PACCACHE_ARGS='-k3'/" /etc/conf.d/pacman-contrib || return 1
+        rt sed -i "s/^PACCACHE_ARGS=.*/PACCACHE_ARGS='-k2'/" /etc/conf.d/pacman-contrib || return 1
     fi
     rt systemctl enable --now paccache.timer || return 1
     rt paccache -rk3 || return 1
