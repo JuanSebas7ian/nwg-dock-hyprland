@@ -294,6 +294,11 @@ func ReadEnv(force bool) Env {
 	fresh := false
 	if b, err := os.ReadFile(cache); err == nil && json.Unmarshal(b, &cached) == nil && cached.CheckedAt > 0 {
 		fresh = time.Since(time.Unix(cached.CheckedAt, 0)) < time.Hour
+		// An install or upgrade changes pacman's local database: whatever was
+		// cached before that is out of date, however recent.
+		if st, err := os.Stat("/var/lib/pacman/local"); err == nil && st.ModTime().After(time.Unix(cached.CheckedAt, 0)) {
+			fresh = false
+		}
 	}
 	if force || !fresh {
 		cmd := exec.Command("checkupdates")
