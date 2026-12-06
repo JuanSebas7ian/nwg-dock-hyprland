@@ -1,0 +1,17 @@
+[Unit]
+Description=Decide when to check for system and driver updates (omarchy-updatewatch)
+PartOf=graphical-session.target
+After=graphical-session.target network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.local/bin/omarchy-updatewatch daemon
+Restart=always
+RestartSec=10
+# A check is a low-priority background job.
+Nice=10
+CPUWeight=20
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=graphical-session.target

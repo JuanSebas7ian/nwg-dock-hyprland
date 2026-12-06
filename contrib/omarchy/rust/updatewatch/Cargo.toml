@@ -1,0 +1,9 @@
+[package]
+name = "omarchy-updatewatch"
+version = "1.0.0"
+edition = "2021"
+description = "Decides when to check for system and driver updates (interval, package changes, retries) and runs omarchy-drivers check"
+
+[dependencies]
+serde_json = "1"
+libc = "0.2"

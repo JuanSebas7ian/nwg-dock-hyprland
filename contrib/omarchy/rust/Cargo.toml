@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["freeze-guard", "memguard"]
+members = ["freeze-guard", "memguard", "updatewatch"]
 
 [profile.release]
 opt-level = 3

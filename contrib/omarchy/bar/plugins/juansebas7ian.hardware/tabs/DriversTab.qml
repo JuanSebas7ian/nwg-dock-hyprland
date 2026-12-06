@@ -1,7 +1,9 @@
 import QtQuick
+import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Ui
 import "../ui"
 
 // Drivers: one clear verdict at the top, then every driver component of this
@@ -28,7 +30,35 @@ Column {
     statusProc.command = [bin, "status"].concat(force ? ["--force"] : [])
     statusProc.running = true
   }
-  Component.onCompleted: refresh(false)
+  // Automatic checks (omarchy-drivers auto / check; the clock is omarchy-updatewatch)
+  property var auto: null
+  property bool checkingNow: false
+  readonly property var hourChoices: [1, 3, 6, 12, 24, 72]
+  readonly property var remindChoices: [0, 1, 3, 7, 14]
+  function loadAuto(args) {
+    if (autoProc.running) return
+    autoProc.command = [bin, "auto"].concat(args || [])
+    autoProc.running = true
+  }
+  function cycle(list, cur) { var i = list.indexOf(cur); return list[(i + 1) % list.length] }
+  function checkNow() {
+    if (checkProc.running) return
+    checkingNow = true
+    checkProc.command = [bin, "check", "--quiet"]
+    checkProc.running = true
+  }
+  Component.onCompleted: { refresh(false); loadAuto([]) }
+  Process {
+    id: autoProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: { try { tab.auto = JSON.parse(text) } catch (e) {} }
+    }
+  }
+  Process {
+    id: checkProc
+    onExited: { tab.checkingNow = false; tab.loadAuto([]); tab.refresh(false) }
+  }
 
   Process {
     id: statusProc
@@ -113,6 +143,97 @@ Column {
     label: tab.checking ? "Checking…" : "Check again now"
     hint: "pacman mirrors, fwupd (LVFS) and DKMS"
     onActivated: tab.refresh(true)
+  }
+
+
+  // ------------------------------------------------------------ automatic checks
+  Section { title: "AUTOMATIC CHECKS" }
+  Pair {
+    visible: !!tab.auto
+    small: true
+    label: "Last check"
+    value: !tab.auto ? "" : tab.auto.state.checkedAt ? Theme.ago(tab.auto.state.checkedAt) + (tab.auto.state.error ? " · failed (offline?)" : "") : "never"
+    hot: !!tab.auto && !!tab.auto.state.error
+  }
+  Pair {
+    visible: !!tab.auto && tab.auto.config.autoCheck
+    small: true
+    label: "Next check"
+    value: !tab.auto || !tab.auto.nextCheckAt ? "" : tab.auto.nextCheckAt * 1000 <= Date.now() ? "due now" : "in " + Math.max(1, Math.round((tab.auto.nextCheckAt * 1000 - Date.now()) / 60000)) + " min"
+  }
+  Pair {
+    visible: !!tab.auto && tab.auto.state.total > 0
+    small: true
+    label: "Compatibility of the pending update"
+    value: !tab.auto ? "" : tab.auto.state.risk === "ok" ? "OK" : tab.auto.state.risk === "warn" ? "OK, with things to do afterwards" : tab.auto.state.risk === "blocked" ? "would break something: " + tab.auto.state.riskLines.join(" · ") : "could not be evaluated"
+    hot: !!tab.auto && tab.auto.state.risk === "blocked"
+  }
+  RowLayout {
+    visible: !!tab.auto
+    width: parent.width
+    ColumnLayout {
+      Layout.fillWidth: true
+      spacing: 0
+      Text { text: "Check by itself"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Style.font.bodySmall }
+      Text {
+        Layout.fillWidth: true
+        text: "A light background service (omarchy-updatewatch) checks for Omarchy, driver and system updates and judges the risk. It never installs anything."
+        color: Theme.dim
+        font.family: Theme.fontFamily
+        font.pixelSize: Style.font.caption
+        wrapMode: Text.WordWrap
+      }
+    }
+    ToggleSwitch {
+      checked: !!tab.auto && tab.auto.config.autoCheck
+      onToggled: tab.loadAuto(["set", "autoCheck", checked ? "off" : "on"])
+    }
+  }
+  RowLayout {
+    visible: !!tab.auto
+    width: parent.width
+    ColumnLayout {
+      Layout.fillWidth: true
+      spacing: 0
+      Text { text: "Notify me"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Style.font.bodySmall }
+      Text {
+        Layout.fillWidth: true
+        text: "One notice per new set of updates (with an Update now button), and one when a reboot is needed. Never because the network was down."
+        color: Theme.dim
+        font.family: Theme.fontFamily
+        font.pixelSize: Style.font.caption
+        wrapMode: Text.WordWrap
+      }
+    }
+    ToggleSwitch {
+      checked: !!tab.auto && tab.auto.config.notify
+      onToggled: tab.loadAuto(["set", "notify", checked ? "off" : "on"])
+    }
+  }
+  ActionRow {
+    visible: !!tab.auto
+    icon: "󰔟"
+    label: "Check every " + (tab.auto ? tab.auto.config.intervalHours : 6) + " h"
+    hint: "click to change (1, 3, 6, 12, 24, 72 h)"
+    onActivated: tab.loadAuto(["set", "intervalHours", String(tab.cycle(tab.hourChoices, tab.auto.config.intervalHours))])
+  }
+  ActionRow {
+    visible: !!tab.auto
+    icon: "󰂞"
+    label: !tab.auto ? "" : tab.auto.config.remindDays === 0 ? "Never repeat the same notice" : "Repeat the same notice after " + tab.auto.config.remindDays + " day" + (tab.auto.config.remindDays > 1 ? "s" : "")
+    hint: "click to change (never, 1, 3, 7, 14 days)"
+    onActivated: tab.loadAuto(["set", "remindDays", String(tab.cycle(tab.remindChoices, tab.auto.config.remindDays))])
+  }
+  ActionRow {
+    icon: "󰑐"
+    label: tab.checkingNow ? "Checking…" : "Check and judge the risk now"
+    hint: "same check the service runs; it also runs right after any package change and waits while pacman or a game runs"
+    onActivated: tab.checkNow()
+  }
+  Line {
+    tone: "dim"
+    small: true
+    text: "Why it does not install by itself: updating needs root and there is no polkit agent; allowing it without a password would let anything running as you (including an agent) become root through omarchy update, which runs your hooks as root. So the automatic part is checking, judging and telling you; the update is one click, with your password."
   }
 
   // ------------------------------------------------------------ components
