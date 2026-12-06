@@ -12,7 +12,7 @@ free_before=$(df -B1 --output=avail / | tail -1)
   command -v npm >/dev/null && npm cache verify >/dev/null 2>&1
   # caches that regenerate themselves: only files untouched for 30+ days
   for d in "$HOME/.cache/google-chrome" "$HOME/.cache/thumbnails" "$HOME/.cache/tracker3" \
-           "$HOME/.cache/ag-ide-build" "$HOME/.cache/yay"; do
+           "$HOME/.cache/ag-ide-build"; do
     [ -d "$d" ] && find "$d" -xdev -type f -atime +30 -delete 2>/dev/null
     [ -d "$d" ] && find "$d" -xdev -mindepth 1 -type d -empty -delete 2>/dev/null
   done

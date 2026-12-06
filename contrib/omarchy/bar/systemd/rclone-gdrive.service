@@ -11,8 +11,8 @@ ExecStartPre=/usr/bin/rm -f %t/rclone-gdrive.sock
 # Same options as the manual mount (full VFS cache), plus a private remote-control
 # socket (in $XDG_RUNTIME_DIR, mode 0700) that the bar widget reads for transfers.
 ExecStart=/usr/bin/rclone mount rclone: %h/GoogleDrive \
-  --vfs-cache-mode full \
-  --vfs-cache-max-age 72h \
+  --vfs-cache-mode writes \
+  --vfs-cache-max-age 1h --vfs-cache-max-size 2G \
   --dir-cache-time 1h --poll-interval 1m \
   --rc --rc-addr unix://%t/rclone-gdrive.sock --rc-no-auth \
   --log-level NOTICE
