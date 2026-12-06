@@ -173,6 +173,13 @@ func Build(e Env) Status {
 		if l = strings.TrimSpace(l); l == "" {
 			continue
 		}
+		// A module for a kernel that is no longer installed is leftover state,
+		// not something to fix: don't report it.
+		if k := dkmsKernel(l); k != "" {
+			if _, err := os.Stat(filepath.Join(modulesDir, k)); err != nil {
+				continue
+			}
+		}
 		st.DKMS = append(st.DKMS, l)
 		if !strings.HasSuffix(l, ": installed") && !strings.Contains(l, "installed (WARNING") {
 			st.DKMSOk = false
@@ -384,4 +391,17 @@ func SortedNames(pk []Pkg) []string {
 	}
 	sort.Strings(n)
 	return n
+}
+
+// modulesDir holds one folder per installed kernel (a variable so tests can fake it).
+var modulesDir = "/usr/lib/modules"
+
+// dkmsKernel extracts the kernel version from a `dkms status` line such as
+// "nvidia/620.73.04, 7.3.6-arch1-2, x86_64: installed".
+func dkmsKernel(line string) string {
+	f := strings.Split(line, ",")
+	if len(f) < 3 {
+		return ""
+	}
+	return strings.TrimSpace(f[1])
 }

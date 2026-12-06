@@ -1,6 +1,8 @@
 package drivers
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -67,6 +69,8 @@ func TestRebootPendingWhenLoadedIsOlder(t *testing.T) {
 }
 
 func TestDKMSNotBuilt(t *testing.T) {
+	modulesDir = t.TempDir()
+	os.MkdirAll(filepath.Join(modulesDir, "7.2.3-arch1-3"), 0o755)
 	e := baseEnv()
 	e.DKMS = "nvidia/610.57.04, 7.2.3-arch1-3, x86_64: built\n"
 	if st := Build(e); st.DKMSOk || st.State != "update" || !strings.Contains(st.Summary, "DKMS") {
@@ -99,5 +103,16 @@ func TestParsers(t *testing.T) {
 	}
 	if kernelVersion("7.2.3.arch1-3") != "7.2.3-arch1-3" || pkgBase("610.57.04-1") != "610.57.04" {
 		t.Fatal("version helpers")
+	}
+}
+
+func TestDKMSIgnoresRemovedKernels(t *testing.T) {
+	modulesDir = t.TempDir()
+	os.MkdirAll(filepath.Join(modulesDir, "7.3.6-arch1-2"), 0o755)
+	e := baseEnv()
+	e.DKMS = "nvidia/620.73.04, 7.2.11-arch1-1, x86_64: installed (Original modules exist) (Built modules are missing in the kernel modules folder)\nnvidia/620.73.04, 7.3.6-arch1-2, x86_64: installed\n"
+	st := Build(e)
+	if !st.DKMSOk || len(st.DKMS) != 1 {
+		t.Fatalf("%+v", st.DKMS)
 	}
 }
