@@ -82,6 +82,31 @@ func ollamaID(name string) string {
 	return ModelID(base)
 }
 
+// decisionModels are Ollama models that answer typed questions through
+// /v1/systemone (capability "decision"), not chat. Ollama only reveals the
+// capability when the model is loaded, so the known families are listed here.
+var decisionModels = []string{"tev1", "nimble", "laya", "jev"}
+
+// notChat reports models an agent cannot chat with: embeddings and decision models.
+func notChat(name string) bool {
+	if strings.Contains(name, "embed") {
+		return true
+	}
+	base := name
+	if i := strings.LastIndex(base, "/"); i >= 0 {
+		base = base[i+1:]
+	}
+	if i := strings.Index(base, ":"); i >= 0 {
+		base = base[:i]
+	}
+	for _, d := range decisionModels {
+		if base == d {
+			return true
+		}
+	}
+	return false
+}
+
 // DiscoverOllama lists Ollama's downloaded models whose weights are a GGUF
 // blob (embedding models are skipped: agents can't chat with them).
 func DiscoverOllama(dir string) []Model {
@@ -114,7 +139,7 @@ func DiscoverOllama(dir string) []Model {
 				mod.MMProj = blob
 			}
 		}
-		if mod.Path == "" || strings.Contains(name, "embed") || !isGGUF(mod.Path) {
+		if mod.Path == "" || notChat(name) || !isGGUF(mod.Path) {
 			return nil
 		}
 		if i := strings.LastIndex(name, ":"); i >= 0 {

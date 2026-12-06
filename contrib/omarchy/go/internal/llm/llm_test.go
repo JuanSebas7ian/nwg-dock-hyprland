@@ -826,3 +826,16 @@ func TestLMStudioFindsModels(t *testing.T) {
 		t.Fatalf("got %+v", st)
 	}
 }
+
+func TestNotChatSkipsEmbeddingsAndDecisionModels(t *testing.T) {
+	for _, n := range []string{"embeddinggemma:latest", "tev1:0.8b", "tev1:4b", "nimble:9b", "library/laya:latest"} {
+		if !notChat(n) {
+			t.Errorf("%s must not be offered to agents", n)
+		}
+	}
+	for _, n := range []string{"gemma4:12b", "qwen3.6:35b", "tev10:1b"} {
+		if notChat(n) {
+			t.Errorf("%s is a chat model", n)
+		}
+	}
+}
