@@ -839,3 +839,14 @@ func TestNotChatSkipsEmbeddingsAndDecisionModels(t *testing.T) {
 		}
 	}
 }
+
+func TestDeciderDownIsNotAnError(t *testing.T) {
+	// Nothing listens on :8120 in the test environment (or it is a real service): either way no panic and an endpoint is set.
+	st := Decider(context.Background())
+	if st.Endpoint != DeciderURL+"/v1/systemone" || st.Service == "" {
+		t.Fatalf("%+v", st)
+	}
+	if !st.Up && st.Model != "" {
+		t.Fatalf("model reported while down: %+v", st)
+	}
+}

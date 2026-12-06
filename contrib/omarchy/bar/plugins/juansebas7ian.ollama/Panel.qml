@@ -32,6 +32,7 @@ Panel {
   readonly property var loadedModels: llama ? (llama.models || []).filter(function(m) { return m.status === "loaded" || m.status === "loading" }) : []
 
   property string tab: "installed"
+  readonly property var dec: info ? info.decider : null
   // what is on disk, grouped by role (Installed tab)
   readonly property var embedModels: ollama ? (ollama.models || []).filter(function(m) { return root.isEmbed(m) }) : []
   readonly property var ollamaOnly: ollama ? (ollama.models || []).filter(function(m) {
@@ -467,6 +468,16 @@ Panel {
                   .filter(function(s) { return s }).join(" · ")
                 actions: []
               }
+            }
+            PanelSectionHeader { text: "ROUTER · DECIDER"; foreground: root.foreground; fontFamily: root.fontFamily }
+            ModelRow {
+              visible: !!root.dec
+              width: parent.width
+              title: (root.dec && root.dec.up ? "decider-2b-4bit  ●" : "decider-2b-4bit")
+              meta: [root.dec && root.dec.up ? "running" : "service " + (root.dec ? root.dec.service : "?"),
+                     "routes requests to an agent (typed answers, not chat)", "4-bit · ~2 GB VRAM",
+                     root.dec ? root.dec.endpoint : ""].filter(function(s) { return s }).join(" · ")
+              actions: []
             }
             PanelSectionHeader { visible: root.ollamaOnly.length > 0; text: "OTHER OLLAMA MODELS"; foreground: root.foreground; fontFamily: root.fontFamily }
             Repeater {

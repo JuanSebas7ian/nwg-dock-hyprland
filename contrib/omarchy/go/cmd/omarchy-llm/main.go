@@ -209,6 +209,7 @@ func (a *app) status(ctx context.Context) map[string]any {
 			"models": rows, "pendingRestart": routerUp && pendErr == nil, "defaultModel": a.cfg.DefaultModel},
 		"ollama":    a.ollama.Status(ctx),
 		"lmstudio":  llm.LMStudio(ctx, a.home),
+		"decider":   llm.Decider(ctx),
 		"config":    a.cfg,
 		"settable":  llm.Settable,
 		"modelsDir": a.cfg.ModelsDir,
