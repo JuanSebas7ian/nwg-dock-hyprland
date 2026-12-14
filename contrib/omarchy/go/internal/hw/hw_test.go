@@ -233,9 +233,17 @@ func TestBluezObjects(t *testing.T) {
 func TestSolaarOutput(t *testing.T) {
 	text := "Bolt Receiver\n  Device path  : /dev/hidraw6\n\n  1: ERGO M575S Trackball\n     Codename : x\n" +
 		"         8: UNIFIED BATTERY        {1004} V2\n            Battery: 80%, BatteryStatus.DISCHARGING.\n  2: ERGO M575S\n     Codename : y\n"
-	want := []M{{"name": "ERGO M575S Trackball", "source": "solaar", "percent": 80, "status": "discharging"},
-		{"name": "ERGO M575S", "source": "solaar", "percent": nil, "status": ""}}
+	want := []M{{"name": "ERGO M575S Trackball", "source": "solaar", "percent": 80, "status": "discharging"}}
 	if got := ParseSolaar(text); !reflect.DeepEqual(got, want) {
+		t.Fatal(got)
+	}
+}
+
+func TestSolaarKeepsSwitchedOffDevice(t *testing.T) {
+	text := "Bolt Receiver\n  1: ERGO M575S Trackball\n         8: UNIFIED BATTERY        {1004} V2\n            Battery: 80%, BatteryStatus.DISCHARGING.\n" +
+		"Bolt Receiver\n  1: Wave Keys\n"
+	got := ParseSolaar(text)
+	if len(got) != 2 || got[1]["name"] != "Wave Keys" || got[1]["percent"] != nil {
 		t.Fatal(got)
 	}
 }

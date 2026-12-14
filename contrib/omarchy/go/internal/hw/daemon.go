@@ -320,7 +320,9 @@ func (d *Daemon) Run(stdin io.Reader) {
 				case "storage":
 					d.refreshStorage(false)
 				case "peripherals":
-					d.refreshPeripherals(false)
+					// true: solaar (6 s) is throttled by Cached to once per 5 min, so the bar
+					// keeps keyboard/mouse batteries fresh without the Devices tab open.
+					d.refreshPeripherals(true)
 				}
 			}
 		}

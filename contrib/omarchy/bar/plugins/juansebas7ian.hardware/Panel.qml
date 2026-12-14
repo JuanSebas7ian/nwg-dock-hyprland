@@ -54,6 +54,12 @@ Panel {
   readonly property int critCount: alerts.filter(function(a) { return a.level === "crit" }).length
   readonly property int updateCount: drivers ? drivers.updates.drivers.length + (drivers.bios && drivers.bios.newer ? 1 : 0) : 0
 
+  // Wireless keyboard / mouse batteries (Logitech through solaar, kernel power_supply).
+  readonly property var wireless: devices && devices.batteries ? devices.batteries.filter(function(b) { return b.percent !== null && b.percent !== undefined }) : []
+  readonly property var lowestWireless: wireless.length > 0 ? wireless.reduce(function(a, b) { return b.percent < a.percent ? b : a }) : null
+  // Show the lowest battery in the bar only once it is worth looking at (alerts fire at batteryWarn, 15 %).
+  readonly property int batteryBarShow: 30
+
   function alertsFor(t) { return alerts.filter(function(a) { return a.tab === t }) }
   function tabBadge(t) {
     var n = alertsFor(t).length
@@ -192,12 +198,14 @@ Panel {
     // which spilled over its neighbours. Grow with the painted text instead.
     fixedWidth: vertical ? -1 : Math.max(slotSize, Math.ceil(glyphPaintedWidth) + Style.space(10))
     text: "󰔏 " + (root.cpu ? Math.round(root.tctl) + "°" : "") + (root.updateCount > 0 ? "  " + root.updateCount : "")
+      + (root.lowestWireless && root.lowestWireless.percent <= root.batteryBarShow ? "  󰁹" + root.lowestWireless.percent + "%" : "")
     active: root.alerts.length > 0
     tooltipText: !root.live ? "Hardware"
       : "CPU " + Math.round(root.tctl) + "°C " + Math.round(root.cpu.load) + "%"
         + (root.gpu ? " · GPU " + root.gpu.temp + "°C " + root.gpu.util + "%" : "")
         + " · RAM " + Theme.gb(root.live.mem.used) + "/" + Theme.gb(root.live.mem.total) + " GB"
         + (root.pump ? " · pump " + root.pump.rpm + " RPM" : "")
+        + (root.wireless.length > 0 ? "\n" + root.wireless.map(function(b) { return "󰁹 " + b.name + " " + b.percent + "%" + (b.status && b.status !== "discharging" ? " (" + b.status + ")" : "") }).join("\n") : "")
         + (root.alerts.length > 0 ? "\n" + root.alerts.map(function(a) { return (a.level === "crit" ? "✖ " : "⚠ ") + a.title }).join("\n") : "")
         + (root.updateCount > 0 ? "\n" + root.updateCount + " driver/BIOS update(s)" : "")
     onPressed: function(code) {

@@ -324,6 +324,31 @@ func ParseSolaar(text string) []M {
 			cur["percent"], cur["status"] = n, strings.ToLower(mm[2])
 		}
 	}
+	return dropSolaarGhosts(out)
+}
+
+// dropSolaarGhosts removes the stale pairing slot solaar lists next to a real device
+// ("ERGO M575S" with no battery beside "ERGO M575S Trackball"): a row with no reading
+// whose name is a prefix of another device's name. A device that is just switched off
+// keeps its row, because no other device carries its name.
+func dropSolaarGhosts(devs []M) []M {
+	out := []M{}
+	for i, d := range devs {
+		if d["percent"] == nil {
+			name := s(d["name"])
+			ghost := false
+			for j, o := range devs {
+				if j != i && o["percent"] != nil && strings.HasPrefix(s(o["name"]), name) && s(o["name"]) != name {
+					ghost = true
+					break
+				}
+			}
+			if ghost {
+				continue
+			}
+		}
+		out = append(out, d)
+	}
 	return out
 }
 
