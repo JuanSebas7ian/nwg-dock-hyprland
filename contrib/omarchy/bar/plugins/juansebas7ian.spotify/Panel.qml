@@ -47,6 +47,8 @@ Panel {
   property bool asking: false
   property string askNote: ""
   property int asksLeft: -1
+  property var taste: null
+  property bool tasteLoading: false
   readonly property string viewHint: openList ? ("playlist/album " + openList.name) : tab
   readonly property var myPlaylists: lib ? (lib.playlists || []).filter(function(p) { return p.mine }) : []
 
@@ -71,6 +73,7 @@ Panel {
 
   readonly property var listModel: openList ? listTracks
     : tab === "search" ? (found ? [].concat(found.tracks || [], found.playlists || [], found.albums || [], found.artists || []) : [])
+    : tab === "taste" ? []
     : !lib ? [] : tab === "recent" ? (lib.recent || []) : tab === "albums" ? (lib.albums || [])
     : tab === "top" ? (lib.top || []) : tab === "liked" ? (lib.liked || []) : (lib.playlists || [])
 
@@ -137,6 +140,12 @@ Panel {
     askApplyProc.command = [backend, "ask-apply", id]
     askApplyProc.running = true
   }
+  function loadTaste(force) {
+    if (tasteProc.running) return
+    tasteLoading = true
+    tasteProc.command = [backend, "taste"].concat(force ? ["--force"] : [])
+    tasteProc.running = true
+  }
   function connectAccount() {
     root.bar.run("omarchy-launch-floating-terminal-with-presentation spotify-bar-setup")
     root.close()
@@ -190,6 +199,16 @@ Panel {
           root.askDropped = r.dropped || []
           if ((r.applied || []).length > 0) { root.loadLists(true); if (!devProc.running) devProc.running = true }
         } catch (e) { root.askNote = "The DJ did not answer" }
+      }
+    }
+  }
+  Process {
+    id: tasteProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.tasteLoading = false
+        try { root.taste = JSON.parse(text) } catch (e) {}
       }
     }
   }
@@ -638,6 +657,7 @@ Panel {
             Chip { label: "Albums"; on: root.tab === "albums"; onClicked: root.tab = "albums" }
             Chip { label: "Liked"; on: root.tab === "liked"; onClicked: root.tab = "liked" }
             Chip { label: "Top"; on: root.tab === "top"; onClicked: root.tab = "top" }
+            Chip { label: "Taste"; on: root.tab === "taste"; onClicked: { root.tab = "taste"; if (!root.taste) root.loadTaste(false) } }
             Chip { label: "Search"; on: root.tab === "search"; onClicked: { root.tab = "search"; Qt.callLater(function() { searchField.forceActiveFocus() }) } }
             Chip { label: "󰑐"; onClicked: root.loadLists(true) }
           }
@@ -701,8 +721,68 @@ Panel {
                 onAccepted: if (text.trim() !== "") { root.run(["playlist-create", text.trim()], "New playlist " + text.trim()); text = "" } }
             }
           }
+          Column {
+            visible: root.tab === "taste" && !root.openList
+            width: parent.width
+            spacing: Style.space(3)
+            Text {
+              width: parent.width
+              textFormat: Text.PlainText
+              text: root.tasteLoading ? "Reading what you listen to… (the first time the local model classifies your artists, ~2 min)"
+                : !root.taste ? "…" : root.taste.error ? root.taste.error
+                : !root.taste.genresKnown ? "Not enough data to tell your genres yet."
+                : "What you listen to most (estimate):"
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+            Repeater {
+              model: root.taste && root.taste.genresKnown ? root.taste.families : []
+              RowLayout {
+                required property var modelData
+                width: parent.width
+                spacing: Style.space(6)
+                Text { Layout.preferredWidth: Style.space(130); textFormat: Text.PlainText; text: modelData.name; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.caption; elide: Text.ElideRight }
+                Rectangle {
+                  Layout.fillWidth: true
+                  Layout.preferredHeight: Style.space(8)
+                  radius: Style.space(2)
+                  color: Qt.alpha(root.foreground, 0.08)
+                  Rectangle { width: parent.width * Math.min(100, modelData.pct) / 100; height: parent.height; radius: parent.radius; color: Color.accent }
+                }
+                Text { Layout.preferredWidth: Style.space(32); text: modelData.pct + "%"; color: root.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; horizontalAlignment: Text.AlignRight }
+              }
+            }
+            Text {
+              visible: !!root.taste && (root.taste.rising || []).length > 0
+              width: parent.width
+              textFormat: Text.PlainText
+              text: "Rising lately: " + (root.taste ? (root.taste.rising || []).join(", ") : "")
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+            Text {
+              visible: !!root.taste && !!root.taste.artists && (root.taste.artists.short || []).length > 0
+              width: parent.width
+              textFormat: Text.PlainText
+              text: "Lately: " + (root.taste && root.taste.artists && root.taste.artists.short ? root.taste.artists.short.slice(0, 6).join(", ") : "")
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+            Flow {
+              width: parent.width
+              spacing: Style.space(4)
+              Chip { label: "Recommend me something"; onClicked: { askField.text = "Recomiéndame música nueva según lo que más escucho"; askField.forceActiveFocus() } }
+              Chip { label: "Recalculate"; onClicked: root.loadTaste(true) }
+            }
+          }
           Text {
-            visible: root.listModel.length === 0
+            visible: root.listModel.length === 0 && root.tab !== "taste"
             width: parent.width
             text: root.openList ? (root.listLoading ? "Loading songs…" : root.listError !== "" ? root.listError : "No songs.")
               : root.tab === "search" ? (root.searching ? "Searching…" : "Type and press Enter.")

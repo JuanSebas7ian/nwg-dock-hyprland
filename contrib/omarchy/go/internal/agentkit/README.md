@@ -21,4 +21,4 @@ Config: `~/.config/omarchy-agents/config.json` (`model.{url,name,timeout,runner}
 3. What the request itself says wins over the model ("no reproduzcas" turns playback into an offer).
 4. Hard caps in code, not in the prompt; every decision is audited; prose instead of JSON is shown and does nothing.
 
-Widgets done: **Spotify** (`internal/spotify/agent.go`, skill `spotify-dj`).
+Widgets done: **Spotify** (`internal/spotify/agent.go`, `taste.go`; skills `spotify-dj` and `generos-y-recomendaciones`: genre families, your listening profile `omarchy-spotify taste` classified by the local model, 70/20/10 recommendations).

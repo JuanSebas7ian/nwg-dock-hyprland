@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -38,6 +39,7 @@ const usage = `usage: omarchy-spotify <command>
   playlist-create <name>
   remember <uri>                  last song seen (cold start)
   heal                            fix playback now if spotifyd broke
+  taste [--force]                 what you listen to most: genre families, rising genres, top artists (cached 6 h)
   ask <text> [--view v]           talk to the DJ (local model): plays right away, library changes wait for a click
   ask-state | ask-apply <id|all> | ask-discard | ask-clear
   watch                           follow spotifyd's log and heal automatically (service)`
@@ -70,7 +72,7 @@ func newApp() *app {
 	player := &spotify.Player{API: api, Sys: sys, Device: "Omarchy", Unit: "spotifyd.service"}
 	cfg := agentkit.Load()
 	ag := &spotify.Agent{Cat: nil, Player: player, Model: cfg.Model, Cfg: cfg.Widget("spotify"), Dir: agentkit.StateDir("spotify"),
-		Last: spotify.LastURI(filepath.Join(barCache, "last-uri")), Brief: agentkit.Brief("spotify-dj")}
+		Last: spotify.LastURI(filepath.Join(barCache, "last-uri")), TasteFile: filepath.Join(barCache, "taste.json"), Brief: strings.TrimSpace(agentkit.Brief("spotify-dj") + "\n\n" + agentkit.Brief("generos-y-recomendaciones"))}
 	a := &app{
 		catalog: &spotify.Catalog{API: api, CacheFile: filepath.Join(barCache, "library.json")},
 		player:  player,
@@ -249,6 +251,9 @@ func (a *app) run(ctx context.Context, cmd string, args []string) int {
 			return fail(err)
 		}
 		jsonout.OK(map[string]any{"playlist": e})
+	case "taste":
+		force := len(args) > 0 && args[0] == "--force"
+		jsonout.Print(a.agent.Taste(ctx, force))
 	case "ask":
 		if len(args) < 1 {
 			return fail(errors.New("ask needs text"))
@@ -332,7 +337,7 @@ func main() {
 		os.Exit(a.watch(ctx))
 	}
 	limit := 60 * time.Second
-	if cmd == "ask" { // up to three rounds with a local model that may have to load first
+	if cmd == "ask" || cmd == "taste" { // up to three rounds with a local model that may have to load first
 		limit = 170 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
