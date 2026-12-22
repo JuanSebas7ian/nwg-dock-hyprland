@@ -39,6 +39,15 @@ Panel {
   property var found: null         // search results
   property bool searching: false
   property string pickFor: ""      // song being added to a playlist
+  // ✦ DJ: the local model proposes, the backend validates. Playback is done at once; likes and playlists wait for a click.
+  property string askReply: ""
+  property var askApplied: []
+  property var askProps: []
+  property var askDropped: []
+  property bool asking: false
+  property string askNote: ""
+  property int asksLeft: -1
+  readonly property string viewHint: openList ? ("playlist/album " + openList.name) : tab
   readonly property var myPlaylists: lib ? (lib.playlists || []).filter(function(p) { return p.mine }) : []
 
   // spotifyd first (it is ours), else the Spotify app if it is open.
@@ -115,6 +124,19 @@ Panel {
     pickFor = ""
     if (song !== "") run(["playlist-add", playlistUri, song], "Added to " + name)
   }
+  function ask(q) {
+    q = String(q || "").trim()
+    if (q === "" || askProc.running) return
+    asking = true
+    askNote = ""
+    askProc.command = [backend, "ask", q, "--view", viewHint]
+    askProc.running = true
+  }
+  function askApply(id) {
+    if (askApplyProc.running) return
+    askApplyProc.command = [backend, "ask-apply", id]
+    askApplyProc.running = true
+  }
   function connectAccount() {
     root.bar.run("omarchy-launch-floating-terminal-with-presentation spotify-bar-setup")
     root.close()
@@ -132,6 +154,7 @@ Panel {
     setupProc.running = true
     loadLists(false)
     if (!devProc.running) devProc.running = true
+    askStateProc.running = true
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
 
@@ -148,6 +171,55 @@ Panel {
           if (!r.ok) root.message = r.error || "Spotify did not accept that"
           else if (actionProc.okText !== "") { root.message = actionProc.okText; if (actionProc.okText.indexOf("playlist") >= 0 || actionProc.okText.indexOf("Added") >= 0 || actionProc.okText.indexOf("Liked") >= 0) root.loadLists(true) }
         } catch (e) { root.messageOk = false; root.message = "Spotify backend did not answer" }
+      }
+    }
+  }
+  Process {
+    id: askProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.asking = false
+        try {
+          var r = JSON.parse(text)
+          root.asksLeft = r.asksLeft === undefined ? root.asksLeft : r.asksLeft
+          if (!r.ok) { root.askNote = r.error || "The DJ did not answer"; return }
+          root.askReply = r.reply || ""
+          root.askApplied = r.applied || []
+          root.askProps = r.proposals || []
+          root.askDropped = r.dropped || []
+          if ((r.applied || []).length > 0) { root.loadLists(true); if (!devProc.running) devProc.running = true }
+        } catch (e) { root.askNote = "The DJ did not answer" }
+      }
+    }
+  }
+  Process {
+    id: askApplyProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var r = JSON.parse(text)
+          root.askNote = r.ok ? ("Done: " + (r.applied || []).join(", ")) : (r.error || "Could not apply")
+        } catch (e) { root.askNote = "Could not apply" }
+        askStateProc.running = true
+        root.loadLists(true)
+      }
+    }
+  }
+  Process {
+    id: askStateProc
+    command: [root.backend, "ask-state"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var r = JSON.parse(text)
+          root.askProps = r.proposals || []
+          root.asksLeft = r.asksLeft
+          var h = r.history || []
+          if (root.askReply === "" && h.length > 0) root.askReply = h[h.length - 1].agent
+        } catch (e) {}
       }
     }
   }
@@ -453,6 +525,106 @@ Panel {
                 font.pixelSize: Style.font.caption
                 wrapMode: Text.WordWrap
               }
+            }
+          }
+
+          // ------------------------------------------------ ask the DJ
+          RowLayout {
+            width: parent.width
+            spacing: Style.space(6)
+            TextField {
+              id: askField
+              Layout.fillWidth: true
+              foreground: root.foreground
+              placeholderText: "✦ Ask the DJ: «algo tranquilo para estudiar», «agrega esta a Gym»"
+              enabled: !root.asking
+              onAccepted: { root.ask(text); text = "" }
+              Keys.onEscapePressed: keyCatcher.forceActiveFocus()
+            }
+            PanelActionButton {
+              iconText: root.asking ? "󰑐" : "󰒊"
+              tooltipText: "Ask (local model)"
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              onClicked: { root.ask(askField.text); askField.text = "" }
+            }
+          }
+          Column {
+            visible: root.asking || root.askReply !== "" || root.askNote !== "" || root.askProps.length > 0
+            width: parent.width
+            spacing: Style.space(4)
+            Text {
+              visible: root.asking
+              width: parent.width
+              text: "Thinking… (local model)"
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+            }
+            Text {
+              visible: root.askReply !== "" && !root.asking
+              width: parent.width
+              textFormat: Text.PlainText
+              text: "✦ " + root.askReply
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              wrapMode: Text.WordWrap
+            }
+            Text {
+              visible: root.askApplied.length > 0 && !root.asking
+              width: parent.width
+              textFormat: Text.PlainText
+              text: "Done: " + root.askApplied.join(" · ")
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+            Repeater {
+              model: root.askProps
+              RowLayout {
+                required property var modelData
+                width: parent.width
+                spacing: Style.space(6)
+                Text {
+                  Layout.fillWidth: true
+                  textFormat: Text.PlainText
+                  text: modelData.action.label
+                  color: root.foreground
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.WordWrap
+                }
+                Chip { label: "Apply"; onClicked: root.askApply(modelData.id) }
+              }
+            }
+            Flow {
+              visible: root.askProps.length > 0
+              width: parent.width
+              spacing: Style.space(4)
+              Chip { visible: root.askProps.length > 1; label: "Apply all"; onClicked: root.askApply("all") }
+              Chip { label: "Discard"; onClicked: { root.askProps = []; Quickshell.execDetached([root.backend, "ask-discard"]) } }
+            }
+            Text {
+              visible: root.askDropped.length > 0 && !root.asking
+              width: parent.width
+              textFormat: Text.PlainText
+              text: "Not done: " + root.askDropped.join(" · ")
+              color: root.urgent
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+            Text {
+              visible: root.askNote !== ""
+              width: parent.width
+              textFormat: Text.PlainText
+              text: root.askNote
+              color: root.urgent
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
             }
           }
 

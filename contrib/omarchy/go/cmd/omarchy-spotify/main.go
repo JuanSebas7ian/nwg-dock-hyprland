@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"omarchy/internal/agentkit"
 	"omarchy/internal/jsonout"
 	"omarchy/internal/spotify"
 )
@@ -37,6 +38,8 @@ const usage = `usage: omarchy-spotify <command>
   playlist-create <name>
   remember <uri>                  last song seen (cold start)
   heal                            fix playback now if spotifyd broke
+  ask <text> [--view v]           talk to the DJ (local model): plays right away, library changes wait for a click
+  ask-state | ask-apply <id|all> | ask-discard | ask-clear
   watch                           follow spotifyd's log and heal automatically (service)`
 
 type app struct {
@@ -46,6 +49,7 @@ type app struct {
 	tokens  *spotify.TokenStore
 	last    spotify.LastURI
 	spdConf string
+	agent   *spotify.Agent
 }
 
 func newApp() *app {
@@ -64,7 +68,10 @@ func newApp() *app {
 	api := &spotify.Client{Tokens: tokens}
 	sys := spotify.UserSystemd{}
 	player := &spotify.Player{API: api, Sys: sys, Device: "Omarchy", Unit: "spotifyd.service"}
-	return &app{
+	cfg := agentkit.Load()
+	ag := &spotify.Agent{Cat: nil, Player: player, Model: cfg.Model, Cfg: cfg.Widget("spotify"), Dir: agentkit.StateDir("spotify"),
+		Last: spotify.LastURI(filepath.Join(barCache, "last-uri")), Brief: agentkit.Brief("spotify-dj")}
+	a := &app{
 		catalog: &spotify.Catalog{API: api, CacheFile: filepath.Join(barCache, "library.json")},
 		player:  player,
 		healer: &spotify.Healer{Player: player, Sys: sys, CacheDir: filepath.Join(cache, "spotifyd"),
@@ -72,7 +79,22 @@ func newApp() *app {
 		tokens:  tokens,
 		last:    spotify.LastURI(filepath.Join(barCache, "last-uri")),
 		spdConf: filepath.Join(home, ".config", "spotifyd", "spotifyd.conf"),
+		agent:   ag,
 	}
+	ag.Cat = a.catalog
+	ag.PlayFn = a.playHealing
+	return a
+}
+
+// playHealing plays and, when spotifyd took the order but is stuck, restarts it with a clean cache and tries once more.
+func (a *app) playHealing(ctx context.Context, req spotify.PlayRequest) error {
+	err := a.player.Play(ctx, req)
+	if errors.Is(err, spotify.ErrNotStarted) {
+		_, _ = a.healer.CleanRecentCache()
+		_ = a.player.Sys.RestartUnit(a.player.Unit)
+		err = a.player.Play(ctx, req)
+	}
+	return err
 }
 
 func dash(s string) string {
@@ -159,15 +181,7 @@ func (a *app) run(ctx context.Context, cmd string, args []string) int {
 				req.PositionMs, _ = strconv.Atoi(args[2])
 			}
 		}
-		err := a.player.Play(ctx, req)
-		if errors.Is(err, spotify.ErrNotStarted) {
-			// spotifyd took the order but is stuck (the crash the user saw):
-			// restart it with a clean cache and try once more.
-			_, _ = a.healer.CleanRecentCache()
-			_ = a.player.Sys.RestartUnit(a.player.Unit)
-			err = a.player.Play(ctx, req)
-		}
-		if err != nil {
+		if err := a.playHealing(ctx, req); err != nil {
 			return fail(err)
 		}
 		if req.Track != "" {
@@ -235,6 +249,33 @@ func (a *app) run(ctx context.Context, cmd string, args []string) int {
 			return fail(err)
 		}
 		jsonout.OK(map[string]any{"playlist": e})
+	case "ask":
+		if len(args) < 1 {
+			return fail(errors.New("ask needs text"))
+		}
+		view := ""
+		if len(args) >= 3 && args[1] == "--view" {
+			view = args[2]
+		}
+		jsonout.Print(a.agent.Ask(ctx, args[0], view))
+	case "ask-state":
+		jsonout.Print(a.agent.State())
+	case "ask-apply":
+		if len(args) < 1 {
+			return fail(errors.New("ask-apply needs an id or all"))
+		}
+		done, err := a.agent.Apply(ctx, args[0])
+		if err != nil {
+			jsonout.Print(map[string]any{"ok": false, "error": err.Error(), "applied": done})
+			return 1
+		}
+		jsonout.OK(map[string]any{"applied": done})
+	case "ask-discard":
+		a.agent.Discard()
+		jsonout.OK(nil)
+	case "ask-clear":
+		a.agent.Clear()
+		jsonout.OK(nil)
 	case "remember":
 		if len(args) > 0 {
 			a.last.Write(spotify.NormalizeTrackRef(args[0]))
@@ -290,7 +331,11 @@ func main() {
 		defer stop()
 		os.Exit(a.watch(ctx))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	limit := 60 * time.Second
+	if cmd == "ask" { // up to three rounds with a local model that may have to load first
+		limit = 170 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
 	defer cancel()
 	os.Exit(a.run(ctx, cmd, args))
 }
