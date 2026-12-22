@@ -76,18 +76,22 @@ Pruebas: `python3 -m unittest tests.test_opencode_sync`.
 
 ## Sesión: abrir lo mismo que había al apagar
 
-`bin/omarchy-session` + `systemd/omarchy-session.service`: guarda en cada cambio (eventos de Hyprland, con 3 s de
-espera) las ventanas, su escritorio, si flotan con su posición y tamaño, y el escritorio activo, en
-`~/.local/state/omarchy-session/session.json`. Al iniciar sesión las vuelve a abrir, una vez por sesión de Hyprland:
+`go/cmd/omarchy-session` + `systemd/omarchy-session.service`: guarda en cada cambio (eventos de Hyprland, con 3 s de
+espera) en `~/.local/state/omarchy-session/session.json` y al iniciar sesión lo reabre, una vez por sesión de Hyprland:
 
-- terminales en la misma carpeta (y con `btop`, `nvim`, `lazygit`… si estaban delante);
-- web apps de Omarchy con su URL; el resto por su `.desktop` o su línea de comandos;
-- apps con varias ventanas (navegadores) se lanzan una vez y cada ventana nueva va al siguiente escritorio guardado
-  de su clase.
+- **Chrome/Chromium:** cada ventana con sus pestañas y la pestaña activa (se leen de `<perfil>/Sessions/Session_*`);
+  las apps web instaladas vuelven a la página donde estaban (`Apps_*`). No vuelven el historial, el scroll, las
+  pestañas fijadas ni los grupos.
+- **Terminales:** su carpeta, con `btop`, `nvim`… si estaban delante, y Claude Code con `claude --resume <id>`.
+- El resto por su `.desktop` o su línea de comandos.
+- **Disposición:** se abre una ventana cada vez (así se sabe cuál es cuál), se reconstruye el árbol del mosaico
+  `dwindle` con sus proporciones, y se reponen flotantes, pantalla completa, fijadas, escritorios especiales y foco.
 
-Omarchy cierra todas las ventanas antes de cerrar sesión, reiniciar o apagar: un cierre masivo congela el guardado
-30 s, así que se conserva la sesión de antes (pruebas en `tests/test_session.py`). `omarchy-session show` muestra
-qué se abriría; `~/.config/omarchy-session/config.json` admite `enabled`, `restore`, `exclude` (clases) y `rerun`.
+Antes de restaurar se copia la sesión a `boot-<fecha>.json` (las 10 últimas); lo que no abra queda en el journal y se
+puede repetir con `omarchy-session restore --from <archivo>`. Un cierre masivo (logout, apagado) congela el guardado
+30 s. `omarchy-session show` muestra qué se abriría; `~/.config/omarchy-session/config.json` admite `enabled`,
+`restore`, `exclude` (clases) y `rerun`. Pruebas: `go test ./internal/session`; de punta a punta, en un Hyprland
+anidado con `OMARCHY_SESSION_NO_UWSM=1`.
 
 ## Bluetooth: teclados que piden código
 

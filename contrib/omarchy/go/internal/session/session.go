@@ -63,6 +63,44 @@ type Window struct {
 	Pinned         bool    `json:"pinned"`
 	FocusHistoryID int     `json:"focusHistoryID"`
 	Launch         *Launch `json:"launch"`
+	// Browser holds the tabs of a browser window or web app.
+	Browser *BrowserWindow `json:"browser,omitempty"`
+	Address string         `json:"address,omitempty"`
+	// Tile is the place in the tiling of a fullscreen window, whose At and Size
+	// are the screen: the last ones seen before it went fullscreen.
+	Tile []int `json:"tile,omitempty"`
+}
+
+// TileRect is the rectangle a window takes in the tiling.
+func (w Window) TileRect() (Rect, bool) {
+	if f, _ := w.Fullscreen.(float64); f != 0 {
+		if len(w.Tile) != 4 {
+			return Rect{}, false
+		}
+		return Rect{w.Tile[0], w.Tile[1], w.Tile[2], w.Tile[3]}, true
+	}
+	if len(w.At) != 2 || len(w.Size) != 2 {
+		return Rect{}, false
+	}
+	return Rect{w.At[0], w.At[1], w.Size[0], w.Size[1]}, true
+}
+
+// KeepTiles carries the tiled place of fullscreen windows over from the
+// previous snapshot.
+func KeepTiles(windows, previous []Window) {
+	for i, w := range windows {
+		if f, _ := w.Fullscreen.(float64); f == 0 {
+			continue
+		}
+		for _, p := range previous {
+			if p.Address != w.Address {
+				continue
+			}
+			if r, ok := p.TileRect(); ok && !p.Floating && p.Workspace == w.Workspace {
+				windows[i].Tile = r[:]
+			}
+		}
+	}
 }
 
 // Snapshot is session.json.
@@ -123,14 +161,15 @@ func LaunchCommand(l *Launch, home string) string {
 			cmd = []string{l.Terminal, "--working-directory", cwd}
 		}
 		if len(l.Run) > 0 {
-			cmd = append(append(cmd, "-e"), l.Run...)
+			// keep a shell in the window when the program ends
+			cmd = append(cmd, "-e", "bash", "-ic", ShellJoin(l.Run)+"; exec bash")
 		}
 		return ShellJoin(cmd)
 	case "webapp":
 		return ShellJoin([]string{"omarchy-launch-webapp", l.URL})
 	case "desktop":
 		return l.ID // uwsm-app runs desktop entry ids
-	case "cmd":
+	case "cmd", "browser":
 		return ShellJoin(l.Argv)
 	}
 	return ""
@@ -219,61 +258,9 @@ func DesktopFor(class string, entries map[string]DesktopEntry) string {
 // TerminalOf maps a window class to a known terminal ("" if not one).
 func TerminalOf(class string) string { return terminals[strings.ToLower(class)] }
 
-// PlannedLaunch is one command to run at restore, with the window it is for.
-type PlannedLaunch struct {
-	Cmd    string
-	Window Window
-}
-
-// Plan decides what to launch: every terminal window is its own launch; other
-// apps launch once per command, and not when already open or running.
-// queues holds, per class, the saved places new windows are sent to.
-func Plan(snap Snapshot, already map[string]bool, running map[string]bool, home string) ([]PlannedLaunch, map[string][]Window) {
-	windows := append([]Window{}, snap.Windows...)
-	sort.SliceStable(windows, func(i, j int) bool { return windows[i].FocusHistoryID > windows[j].FocusHistoryID })
-	queues := map[string][]Window{}
-	var launches []PlannedLaunch
-	seen := map[string]bool{}
-	for _, w := range windows {
-		queues[w.Class] = append(queues[w.Class], w)
-		cmd := LaunchCommand(w.Launch, home)
-		if cmd == "" || seen[cmd] {
-			continue
-		}
-		if w.Launch.Kind == "terminal" {
-			launches = append(launches, PlannedLaunch{cmd, w})
-			continue
-		}
-		seen[cmd] = true
-		if already[w.Class] || (w.Launch.Kind == "cmd" && running[cmd]) {
-			continue
-		}
-		launches = append(launches, PlannedLaunch{cmd, w})
-	}
-	return launches, queues
-}
-
 // LuaStr quotes a string for a Hyprland Lua dispatcher.
 func LuaStr(s string) string {
 	return `"` + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), `"`, `\"`) + `"`
-}
-
-// PlaceCommands are the dispatchers that put a new window where it was.
-func PlaceCommands(window, currentWS string, t Window) []string {
-	var out []string
-	if t.Workspace != "" && t.Workspace != currentWS {
-		out = append(out, fmt.Sprintf("hl.dsp.window.move({ workspace = %s, follow = false, window = %s })", LuaStr(t.Workspace), LuaStr(window)))
-	}
-	if t.Floating {
-		out = append(out, fmt.Sprintf(`hl.dsp.window.float({ action = "enable", window = %s })`, LuaStr(window)))
-		if len(t.Size) == 2 {
-			out = append(out, fmt.Sprintf("hl.dsp.window.resize({ x = %d, y = %d, window = %s })", t.Size[0], t.Size[1], LuaStr(window)))
-		}
-		if len(t.At) == 2 {
-			out = append(out, fmt.Sprintf("hl.dsp.window.move({ x = %d, y = %d, window = %s })", t.At[0], t.At[1], LuaStr(window)))
-		}
-	}
-	return out
 }
 
 // Saver decides when to save: 3 s after the last change, except during a mass
@@ -307,7 +294,13 @@ func (s *Saver) Due(now float64) (save, froze bool) {
 		}
 	}
 	s.closes = kept
-	if len(s.closes) >= 3 && float64(len(s.closes)) >= 0.5*float64(max(1, s.WindowsNow)) {
+	burst := 0 // closed at once: a logout, even with apps that are slow to go
+	for _, t := range s.closes {
+		if now-t < 2 {
+			burst++
+		}
+	}
+	if burst >= 3 || (len(s.closes) >= 3 && float64(len(s.closes)) >= 0.5*float64(max(1, s.WindowsNow))) {
 		s.frozenUntil = now + 30
 		s.closes = s.closes[:0]
 		froze = true
@@ -366,6 +359,29 @@ func Cmdline(pid int) []string {
 func Cwd(pid int) string {
 	p, _ := os.Readlink(fmt.Sprintf("/proc/%d/cwd", pid))
 	return p
+}
+
+// ClaudeSession looks under the shell for a running Claude Code and returns its
+// directory and session id (~/.claude/sessions/<pid>.json).
+func ClaudeSession(shell int, kids map[int][]int, sessions string) (cwd, id string) {
+	queue := append([]int{}, kids[shell]...)
+	for len(queue) > 0 {
+		pid := queue[0]
+		queue = append(queue[1:], kids[pid]...)
+		b, err := os.ReadFile(filepath.Join(sessions, strconv.Itoa(pid)+".json"))
+		if err != nil {
+			continue
+		}
+		var s struct {
+			SessionID string `json:"sessionId"`
+			Cwd       string `json:"cwd"`
+			Kind      string `json:"kind"`
+		}
+		if json.Unmarshal(b, &s) == nil && safeArg.MatchString(s.SessionID) && s.Kind == "interactive" {
+			return s.Cwd, s.SessionID
+		}
+	}
+	return "", ""
 }
 
 // TerminalState: the directory of the shell inside a terminal and the program

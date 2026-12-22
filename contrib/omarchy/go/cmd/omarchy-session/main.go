@@ -3,7 +3,7 @@
 //
 //	omarchy-session daemon            restore the last session, then keep saving it (systemd user service)
 //	omarchy-session save              snapshot now
-//	omarchy-session restore [--dry-run]
+//	omarchy-session restore [--dry-run] [--from file]
 //	omarchy-session show              what would be restored
 package main
 
@@ -74,7 +74,8 @@ func snapshot() session.Snapshot {
 	entries := session.DesktopEntries(home)
 	var clients []struct {
 		Mapped, Hidden, Floating, Pinned bool
-		Class, InitialClass, Title       string
+		Address, Class, Title            string
+		InitialClass                     string
 		PID                              int `json:"pid"`
 		Workspace                        struct{ Name string }
 		Monitor, Fullscreen              any
@@ -94,10 +95,15 @@ func snapshot() session.Snapshot {
 		if exclude[cls] {
 			continue
 		}
-		w := session.Window{Class: cls, Title: c.Title, Workspace: c.Workspace.Name, Monitor: c.Monitor, Floating: c.Floating,
+		w := session.Window{Address: c.Address, Class: cls, Title: c.Title, Workspace: c.Workspace.Name, Monitor: c.Monitor, Floating: c.Floating,
 			At: c.At, Size: c.Size, Fullscreen: c.Fullscreen, Pinned: c.Pinned, FocusHistoryID: c.FocusHistoryID}
 		if term := session.TerminalOf(cls); term != "" {
 			cwd, front := session.TerminalState(c.PID, kids, rerun)
+			if shells := kids[c.PID]; len(shells) > 0 {
+				if dir, id := session.ClaudeSession(shells[0], kids, filepath.Join(home, ".claude", "sessions")); id != "" {
+					cwd, front = dir, []string{"claude", "--resume", id}
+				}
+			}
 			w.Launch = &session.Launch{Kind: "terminal", Terminal: term, Cwd: cwd, Run: front}
 		} else if url := session.WebappURL(cls); url != "" {
 			w.Launch = &session.Launch{Kind: "webapp", URL: url}
@@ -107,6 +113,11 @@ func snapshot() session.Snapshot {
 			w.Launch = &session.Launch{Kind: "cmd", Argv: cmd}
 		}
 		snap.Windows = append(snap.Windows, w)
+	}
+	addBrowser(snap.Windows)
+	var old session.Snapshot
+	if b, err := os.ReadFile(sessionFile); err == nil && json.Unmarshal(b, &old) == nil {
+		session.KeepTiles(snap.Windows, old.Windows)
 	}
 	var active struct{ Name string }
 	hyprJSON("activeworkspace", &active)
@@ -141,7 +152,7 @@ func writeSession(snap session.Snapshot) {
 	}
 	b, _ := json.MarshalIndent(snap, "", " ")
 	tmp := sessionFile + ".tmp"
-	f, err := os.Create(tmp)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) // holds tab URLs
 	if err != nil {
 		return
 	}
@@ -151,100 +162,12 @@ func writeSession(snap session.Snapshot) {
 	_ = os.Rename(tmp, sessionFile)
 }
 
-func runningCmdlines() map[string]bool {
-	out := map[string]bool{}
-	dirs, _ := os.ReadDir("/proc")
-	for _, d := range dirs {
-		var pid int
-		if _, err := fmt.Sscanf(d.Name(), "%d", &pid); err != nil {
-			continue
-		}
-		if cmd := session.Cmdline(pid); len(cmd) > 0 {
-			out[session.ShellJoin(cmd)] = true
-			out[filepath.Base(cmd[0])] = true
-		}
-	}
-	return out
-}
-
 func socket2() (net.Conn, error) {
 	run := os.Getenv("XDG_RUNTIME_DIR")
 	if run == "" {
 		run = fmt.Sprintf("/run/user/%d", os.Getuid())
 	}
 	return net.Dial("unix", filepath.Join(run, "hypr", os.Getenv("HYPRLAND_INSTANCE_SIGNATURE"), ".socket2.sock"))
-}
-
-func restore(dry bool) {
-	b, err := os.ReadFile(sessionFile)
-	var snap session.Snapshot
-	if err != nil || json.Unmarshal(b, &snap) != nil {
-		logf("no saved session")
-		return
-	}
-	var clients []struct{ Class string }
-	hyprJSON("clients", &clients)
-	already := map[string]bool{}
-	for _, c := range clients {
-		already[c.Class] = true
-	}
-	launches, queues := session.Plan(snap, already, runningCmdlines(), home)
-	if dry {
-		for _, l := range launches {
-			fmt.Printf("ws %4s  %-28s %s\n", l.Window.Workspace, l.Window.Class, l.Cmd)
-		}
-		fmt.Printf("\nactive workspace: %s\n", snap.ActiveWorkspace)
-		return
-	}
-	events, err := socket2()
-	if err != nil {
-		logf("no Hyprland event socket: %v", err)
-	}
-	for _, l := range launches {
-		dispatch(fmt.Sprintf("hl.dsp.exec_cmd(%s, { workspace = %s })", session.LuaStr("uwsm-app -- "+l.Cmd), session.LuaStr(l.Window.Workspace+" silent")))
-		time.Sleep(250 * time.Millisecond)
-	}
-	pending := 0
-	for _, q := range queues {
-		pending += len(q)
-	}
-	if events != nil {
-		// Send each new window to the next saved place of its class.
-		deadline := time.Now().Add(45 * time.Second)
-		_ = events.SetReadDeadline(deadline)
-		sc := bufio.NewScanner(events)
-		for pending > 0 && sc.Scan() {
-			ev, data, _ := strings.Cut(sc.Text(), ">>")
-			if ev != "openwindow" {
-				continue
-			}
-			f := strings.SplitN(data, ",", 4)
-			for len(f) < 4 {
-				f = append(f, "")
-			}
-			addr, ws, cls, title := f[0], f[1], f[2], f[3]
-			q := queues[cls]
-			if len(q) == 0 {
-				continue
-			}
-			idx := 0
-			for i, t := range q {
-				if t.Title == title {
-					idx = i
-					break
-				}
-			}
-			target := q[idx]
-			queues[cls] = append(q[:idx], q[idx+1:]...)
-			pending--
-			for _, c := range session.PlaceCommands("address:0x"+addr, ws, target) {
-				dispatch(c)
-			}
-		}
-		events.Close()
-	}
-	dispatch(fmt.Sprintf("hl.dsp.focus({ workspace = %s })", session.LuaStr(snap.ActiveWorkspace)))
-	logf("restored %d app(s)", len(launches))
 }
 
 func daemon() {
@@ -257,12 +180,15 @@ func daemon() {
 	marker := filepath.Join(state, "restored-instance")
 	instance := os.Getenv("HYPRLAND_INSTANCE_SIGNATURE")
 	b, _ := os.ReadFile(marker)
-	if cfg.Restore && strings.TrimSpace(string(b)) != instance {
-		time.Sleep(4 * time.Second) // let autostart apps (and their windows) come up first
-		restore(false)
-	}
 	_ = os.MkdirAll(state, 0o755)
+	first := strings.TrimSpace(string(b)) != instance
+	// marked before restoring: a crash half way must not reopen everything again
 	_ = os.WriteFile(marker, []byte(instance), 0o644)
+	if cfg.Restore && first {
+		keepBootCopy()
+		time.Sleep(4 * time.Second) // let autostart apps (and their windows) come up first
+		restore(sessionFile, false)
+	}
 	snap := snapshot()
 	writeSession(snap)
 	saver := &session.Saver{WindowsNow: len(snap.Windows)}
@@ -317,11 +243,20 @@ func main() {
 		writeSession(s)
 		fmt.Printf("saved %d window(s) to %s\n", len(s.Windows), sessionFile)
 	case "restore":
-		restore(len(os.Args) > 2 && os.Args[2] == "--dry-run")
+		file, dry := sessionFile, false
+		for i := 2; i < len(os.Args); i++ {
+			if os.Args[i] == "--dry-run" {
+				dry = true
+			} else if os.Args[i] == "--from" && i+1 < len(os.Args) {
+				i++
+				file = os.Args[i]
+			}
+		}
+		restore(file, dry)
 	case "show":
-		restore(true)
+		restore(sessionFile, true)
 	default:
-		fmt.Fprintln(os.Stderr, "usage: omarchy-session daemon | save | restore [--dry-run] | show")
+		fmt.Fprintln(os.Stderr, "usage: omarchy-session daemon | save | restore [--dry-run] [--from file] | show")
 		os.Exit(2)
 	}
 }
