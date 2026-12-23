@@ -97,7 +97,7 @@ func main() {
 		if a[1] == "" {
 			fail("model needs a name or default", 2)
 		}
-		if err := agentkit.SetWidgetModel(ctx, "agents", a[1]); err != nil {
+		if err := agentkit.SetWidgetModel(ctx, "vpn", a[1]); err != nil {
 			fail(err.Error(), 1)
 		}
 		out(newAgent().State(ctx))

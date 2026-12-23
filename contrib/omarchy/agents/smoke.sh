@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end smoke test of the widget agents (Cloud, Spotify, Hardware, Memory guard, Local AI, Agents and VPN): the real binaries, built from this checkout, run against
+# End-to-end smoke test of the widget agents (Cloud, Spotify, Hardware, Memory guard, Local AI, Agents, VPN and iPhone): the real binaries, built from this checkout, run against
 # an ISOLATED HOME/state/config with a stand-in for Pi (the model). It never touches your real state, clouds or Spotify.
 #   agents/smoke.sh          offline checks
 #   agents/smoke.sh --live   also validates the installed plugins and opens every Cloud/Spotify tab without QML errors
@@ -16,8 +16,8 @@ check() { if eval "$2"; then ok "$1"; else bad "$1  [$2]"; fi; }
 cleanup() { [ -n "${SMOKE_KEEP:-}" ] && echo "kept: $T" || rm -rf "$T"; }
 trap cleanup EXIT
 
-( cd go && go build -o "$T/omarchy-cloud" ./cmd/omarchy-cloud && go build -o "$T/omarchy-spotify" ./cmd/omarchy-spotify && go build -o "$T/omarchy-hw" ./cmd/omarchy-hw && go build -o "$T/omarchy-mem" ./cmd/omarchy-mem && go build -o "$T/omarchy-ai" ./cmd/omarchy-ai && go build -o "$T/omarchy-agentsai" ./cmd/omarchy-agentsai && go build -o "$T/omarchy-vpnai" ./cmd/omarchy-vpnai ) || { echo "build failed"; exit 1; }
-CL="$T/omarchy-cloud"; SPT="$T/omarchy-spotify"; HW="$T/omarchy-hw"; MEM="$T/omarchy-mem"; AI="$T/omarchy-ai"; AG="$T/omarchy-agentsai"; VA="$T/omarchy-vpnai"
+( cd go && go build -o "$T/omarchy-cloud" ./cmd/omarchy-cloud && go build -o "$T/omarchy-spotify" ./cmd/omarchy-spotify && go build -o "$T/omarchy-hw" ./cmd/omarchy-hw && go build -o "$T/omarchy-mem" ./cmd/omarchy-mem && go build -o "$T/omarchy-ai" ./cmd/omarchy-ai && go build -o "$T/omarchy-agentsai" ./cmd/omarchy-agentsai && go build -o "$T/omarchy-vpnai" ./cmd/omarchy-vpnai && go build -o "$T/omarchy-iphoneai" ./cmd/omarchy-iphoneai ) || { echo "build failed"; exit 1; }
+CL="$T/omarchy-cloud"; SPT="$T/omarchy-spotify"; HW="$T/omarchy-hw"; MEM="$T/omarchy-mem"; AI="$T/omarchy-ai"; AG="$T/omarchy-agentsai"; VA="$T/omarchy-vpnai"; IA="$T/omarchy-iphoneai"
 REAL_HOME=$HOME; REAL_RUNTIME=${XDG_RUNTIME_DIR:-}; REAL_CFG=${XDG_CONFIG_HOME:-}
 export HOME="$T/home" XDG_CONFIG_HOME="$T/home/.config" XDG_STATE_HOME="$T/home/.local/state" XDG_CACHE_HOME="$T/home/.cache" XDG_RUNTIME_DIR="$T/run"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
@@ -394,6 +394,30 @@ check "spotify: lyrics-enable only accepts on/off"        "! $SPT lyrics-enable 
 check "spotify: lyrics can be turned on and off again"    "$SPT lyrics-enable on | J \"d['enabled']\" | grep -qx True && $SPT lyrics-status | J \"d['enabled']\" | grep -qx True && $SPT lyrics-enable off | J \"d['enabled']==False\" | grep -qx True"
 check "spotify: the panel has a Lyrics tab that waits for your consent" "grep -q 'label: \"Lyrics\"' $SP && grep -q 'Turn on lyrics' $SP && grep -q 'lyrics-enable' $SP"
 check "spotify: the DJ skill for lyrics exists with its brief" "grep -q 'agent-brief' $REAL_HOME/.agents/kb/Skills/letras-canciones/SKILL.md"
+
+echo "== iPhone: the assistant explains backups, photos and space and can never delete anything (the device list is not read here)"
+ID="$PANELS/juansebas7ian.iphone"; IG="$ID/parts/AskBox.qml"; IGO="$ROOT/go/internal/iphoneagent"
+tabs_iph=$(python3 - "$ID/Panel.qml" <<'P'
+import re,sys; s=open(sys.argv[1]).read(); print(" ".join(re.findall(r'Chip \{ label: "[^"]*"; on: root\.tab === "(\w+)"', s)))
+P
+)
+check "iphone tabs found in the panel" "[ \$(echo $tabs_iph | wc -w) -eq 8 ]"
+check "iphone: the panel shows the assistant on every tab and refreshes after a change" "grep -q 'AskBox {' $ID/Panel.qml && grep -q 'view: root.tab' $ID/Panel.qml && grep -q 'onChanged: root.refresh()' $ID/Panel.qml && grep -q 'import \"parts\"' $ID/Panel.qml"
+check "iphone: asks for the suggestions of the open tab and when it changes" "grep -q '\"suggest\", \"--view\", view' $IG && grep -q 'onViewChanged: if (opened) load()' $IG"
+check "iphone: a chip sends its question; Apply/Discard; the insight click" "grep -q 'onClicked: box.ask(modelData.ask)' $IG && grep -q 'askApply(modelData.id)' $IG && grep -q 'ask-discard' $IG && grep -q 'insight-apply' $IG"
+for v in $tabs_iph; do
+  check "iphone/$v" "$IA suggest --view $v | J \"len(d['suggestions']) in range(3,7) and all(s['label'] and s['ask'].endswith(('?','.')) for s in d['suggestions'])\" | grep -qx True"
+done
+check "iphone: --all lists every tab"                       "$IA suggest | J \"sorted(d['all'])==sorted('$tabs_iph'.split())\" | grep -qx True"
+check "iphone: no suggestion deletes, shares or asks for a secret" "! $IA suggest | grep -Eiq '\"(label|ask)\":\"[^\"]*(borra|elimina|desinstala|delete|remove|contrase|password|token|clave)'"
+check "iphone: an apply with nothing pending fails cleanly" "! $IA ask-apply a1 >/dev/null 2>&1"
+check "iphone: bad model name is refused"                   "! $IA model 'no-existe-xyz' >/dev/null 2>&1"
+check "iphone: the agent starts no process of its own"      "[ \$(grep -Rn 'exec.Command' $IGO --include=*.go --exclude=*_test.go | grep -v '/env.go' | wc -l) -eq 0 ]"
+check "iphone: nothing runs sudo, pkexec, kill or a shell"  "! grep -RnE '\"(sudo|pkexec|doas|su|sh|bash|kill|pkill|systemctl)\"' $IGO --include=*.go --exclude=*_test.go"
+check "iphone: it can never delete, free, encrypt, pair or move folders" "! grep -RnE 'Free[A-Za-z]*\\(|BackupDelete|DeleteBackup|Encryption|Pair\\(|Reorganize|Eject|\"free-start\"|\"backup-delete\"' $IGO --include=*.go --exclude=*_test.go"
+check "iphone: the only settings it can write are autoImport and autoBackupDays" "[ \"\$(grep -hoE '\"(autoImport|autoBackupDays|photosDir|backupDir|driveBackup|airplayName)\"' $IGO/rules.go $IGO/agent.go | sort -u | tr -d '\"' | xargs)\" = 'autoBackupDays autoImport' ]"
+check "iphone: the model never sees a UDID, device name or chat name" "grep -q 'json:\"-\"' $IGO/snapshot.go && ! grep -nE 'Fprintf.*(UDID|Chat.*Name|Dev.*Name)' $IGO/snapshot.go"
+check "iphone: its skill exists with its brief" "grep -q 'agent-brief' $REAL_HOME/.agents/kb/Skills/iphone-respaldos-fotos/SKILL.md"
 
 echo; echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ]

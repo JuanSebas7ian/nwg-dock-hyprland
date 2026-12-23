@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Io
 import qs.Commons
 import qs.Ui
+import "parts"
 
 // iPhone / iPad in the bar: status (battery, storage, trust), photo import (+ Google Photos), app files, local
 // backups (+ Google Drive), freeing space safely, USB tethering, screen mirroring (UxPlay/AirPlay) and KDE Connect.
@@ -313,6 +314,18 @@ Panel {
             Chip { label: "Backup"; on: root.tab === "backup"; onClicked: root.tab = "backup" }
             Chip { label: "Mirror"; on: root.tab === "mirror"; onClicked: root.tab = "mirror" }
             Chip { label: "Connect"; on: root.tab === "connect"; onClicked: root.tab = "connect" }
+          }
+
+          // the assistant: questions about backups, photos and space; it proposes a few changes and you press Apply
+          AskBox {
+            width: parent.width
+            opened: root.opened
+            view: root.tab
+            foreground: root.foreground
+            urgent: root.urgent
+            fontFamily: root.fontFamily
+            onReleaseFocus: keyCatcher.forceActiveFocus()
+            onChanged: root.refresh()
           }
 
           Text {

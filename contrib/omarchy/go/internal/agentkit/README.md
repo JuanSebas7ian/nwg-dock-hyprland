@@ -146,3 +146,23 @@ Assistant under the header of every VPN screen (home, locations, details, accoun
   with a lighter server of the same country (≥ 15 points) as a one-click switch, no public IP while connected, key not
   verified, nothing set up, and a one-click reconnect to the last location when disconnected.
 - Skill: `~/.agents/kb/Skills/vpn-privacidad/`. Tests: `go test ./internal/vpnagent` + 44 mutations + `agents/smoke.sh`.
+
+## iPhone (`internal/iphoneagent`, CLI `omarchy-iphoneai`, in the `juansebas7ian.iphone` panel)
+
+Assistant under the tabs of the iPhone panel (overview, photos, free up space, space, files, backup, mirror, connect). It
+reads the live state through the `iphone` package and explains backups (local and Google Drive), pending photos, free
+space, what is safe to free and AirPlay.
+
+- **It can never delete anything.** There is no action to delete photos on the device, delete backups, free space over PTP,
+  encrypt backups (needs a password), pair/unpair, move folders or rename things. For "free space" it explains the manual
+  ways and offers only the read-only `safe` check.
+- Closed list of changes, all by click and revalidated against a fresh state: `import`, `backup`, `drive`, `safe`,
+  `airplay_on|off`, `set_auto_import`, `set_auto_backup` (0–30). A job needs a connected, trusted, awake device with no other
+  job running; a backup is refused under 15 % battery unless charging; the Drive upload needs a good local backup.
+  Daily budgets: 6 imports, 3 backups, 3 uploads, 6 checks, 10 AirPlay and 10 settings changes. One job per answer.
+- The model sees device codes D1… and sizes/dates only: never a UDID, device name, chat name or file name (WhatsApp chats
+  are reduced to anonymous sizes).
+- Insights by code: untrusted/asleep device, backup older than 14 days or never, failed backup/upload, unencrypted
+  backups, new photos waiting, Drive behind the local backup, low space (< 10 %), copies that do not match (crit), heavy
+  WhatsApp, automatic backup off.
+- Skill: `~/.agents/kb/Skills/iphone-respaldos-fotos/`. Tests: `go test ./internal/iphoneagent` + mutations + `agents/smoke.sh`.
