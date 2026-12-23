@@ -3,15 +3,83 @@
 //	omarchy-cloud status                  Drive, iCloud, Google Photos and Dropbox in one object
 //	omarchy-cloud gdrive status|mount|unmount|refresh|heal|reauth|reconnect
 //	omarchy-cloud icloud status|ls [DIR]|keep PATH|mount|unmount|photos-mount|photos-unmount|refresh
+//	omarchy-cloud models | model <name|default>   local models you can pick for the agent
+//	omarchy-cloud ask <text> [--view v]            talk to the cloud agent (local model): reads at once, downloads and mounts wait for a click
+//	omarchy-cloud ask-state | ask-apply <id|all> | ask-discard | ask-clear
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
+	"time"
 
+	"omarchy/internal/agentkit"
 	"omarchy/internal/cloud"
 )
+
+func newAgent() *cloud.Agent {
+	cfg := agentkit.Load()
+	return cloud.NewAgent(cfg.Widget("cloud"), cfg.Model, agentkit.StateDir("cloud"),
+		strings.TrimSpace(agentkit.Brief("nube-archivos")),
+		func(ctx context.Context) agentkit.Choice { return agentkit.Pick(ctx, agentkit.Load(), "cloud") })
+}
+
+// agentCmd handles the ask* and model commands; it returns false when cmd is not one of them.
+func agentCmd(a []string) (int, bool) {
+	limit := 30 * time.Second
+	if a[0] == "ask" {
+		limit = 170 * time.Second // up to three rounds with a local model that may have to load first
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), limit)
+	defer cancel()
+	switch a[0] {
+	case "ask":
+		if a[1] == "" {
+			out(cloud.M{"ok": false, "error": "ask needs text"})
+			return 2, true
+		}
+		view := ""
+		if a[2] == "--view" {
+			view = a[3]
+		}
+		out(newAgent().Ask(ctx, a[1], view))
+	case "ask-state", "models":
+		out(newAgent().State(ctx))
+	case "model":
+		if a[1] == "" {
+			out(cloud.M{"ok": false, "error": "model needs a name or default"})
+			return 2, true
+		}
+		if err := agentkit.SetWidgetModel(ctx, "cloud", a[1]); err != nil {
+			out(cloud.M{"ok": false, "error": err.Error()})
+			return 1, true
+		}
+		out(newAgent().State(ctx))
+	case "ask-apply":
+		if a[1] == "" {
+			out(cloud.M{"ok": false, "error": "ask-apply needs an id or all"})
+			return 2, true
+		}
+		done, err := newAgent().Apply(ctx, a[1])
+		if err != nil {
+			out(cloud.M{"ok": false, "error": err.Error(), "applied": done})
+			return 1, true
+		}
+		out(cloud.M{"ok": true, "applied": done})
+	case "ask-discard":
+		newAgent().Discard()
+		out(cloud.M{"ok": true})
+	case "ask-clear":
+		newAgent().Clear()
+		out(cloud.M{"ok": true})
+	default:
+		return 0, false
+	}
+	return 0, true
+}
 
 func out(v any) {
 	b, _ := json.Marshal(v)
@@ -19,7 +87,10 @@ func out(v any) {
 }
 
 func main() {
-	a := append(os.Args[1:], "", "", "")
+	a := append(os.Args[1:], "", "", "", "")
+	if code, ok := agentCmd(a); ok {
+		os.Exit(code)
+	}
 	switch a[0] {
 	case "", "status":
 		out(cloud.Status())

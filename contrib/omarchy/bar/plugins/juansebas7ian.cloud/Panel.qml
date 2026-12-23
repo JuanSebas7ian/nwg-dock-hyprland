@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import qs.Commons
@@ -40,6 +41,22 @@ Panel {
   property string message: ""
   property string icDir: ""
   property var icListing: null
+
+  // Ask the cloud agent (local model). It reads and searches by itself; downloads and mounts wait for Apply.
+  readonly property color dim: Qt.alpha(foreground, 0.6)
+  property string askReply: ""
+  property var askApplied: []
+  property var askProps: []
+  property var askDropped: []
+  property bool asking: false
+  property string askNote: ""
+  property var models: []
+  property string modelName: ""
+  property string modelPinned: ""
+  property string modelNote: ""
+  property bool showModels: false
+  // What is open, so "esta carpeta" means something: <service>:<folder>
+  readonly property string viewHint: tab === "icloud" ? "icloud:" + icDir : tab === "drive" ? "drive:" : tab === "dropbox" ? "dropbox:" : tab
 
   // Google Drive
   readonly property var gd: st ? st.gdrive : null
@@ -109,6 +126,31 @@ Panel {
     actionProc.command = cmd
     actionProc.running = true
   }
+  function ask(q) {
+    q = String(q || "").trim()
+    if (q === "" || askProc.running) return
+    asking = true
+    askNote = ""
+    askProc.command = [ctl, "ask", q, "--view", viewHint]
+    askProc.running = true
+  }
+  function askApply(id) {
+    if (askApplyProc.running) return
+    askApplyProc.command = [ctl, "ask-apply", id]
+    askApplyProc.running = true
+  }
+  function applyAgentState(r) {
+    models = r.models || []
+    modelName = r.model || ""
+    modelPinned = r.pinned || ""
+    modelNote = r.modelNote || ""
+  }
+  function pickModel(name) {
+    if (modelProc.running) return
+    showModels = false
+    modelProc.command = [ctl, "model", name]
+    modelProc.running = true
+  }
   function icList(d) {
     if (d !== undefined) icDir = d
     if (lsProc.running) return
@@ -147,6 +189,7 @@ Panel {
   onOpenedChanged: {
     if (opened) {
       refresh()
+      if (models.length === 0 && !askStateProc.running) askStateProc.running = true
       if (tab === "icloud" && icMounted) icList()
       Qt.callLater(function() { keyCatcher.forceActiveFocus() })
     } else message = ""
@@ -179,6 +222,69 @@ Panel {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: { try { root.st = JSON.parse(text) } catch (e) {} }
+    }
+  }
+  Process {
+    id: askProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.asking = false
+        try {
+          var r = JSON.parse(text)
+          if (r.model) { root.modelName = r.model; root.modelNote = r.modelNote || "" }
+          if (!r.ok) { root.askNote = r.error || "The agent did not answer"; return }
+          root.askReply = r.reply || ""
+          root.askApplied = r.applied || []
+          root.askProps = r.proposals || []
+          root.askDropped = r.dropped || []
+          if ((r.applied || []).length > 0) { root.refresh(); if (root.tab === "icloud") root.icList() }
+        } catch (e) { root.askNote = "The agent did not answer" }
+      }
+    }
+  }
+  Process {
+    id: modelProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var r = JSON.parse(text)
+          if (r.ok === false) root.askNote = r.error || "Could not change the model"
+          else root.applyAgentState(r)
+        } catch (e) { root.askNote = "Could not change the model" }
+      }
+    }
+  }
+  Process {
+    id: askApplyProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var r = JSON.parse(text)
+          root.askNote = r.ok ? ("Done: " + (r.applied || []).join(", ")) : (r.error || "Could not apply")
+        } catch (e) { root.askNote = "Could not apply" }
+        askStateProc.running = true
+        root.refresh()
+        if (root.tab === "icloud") root.icList()
+      }
+    }
+  }
+  Process {
+    id: askStateProc
+    command: [root.ctl, "ask-state"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var r = JSON.parse(text)
+          root.askProps = r.proposals || []
+          root.applyAgentState(r)
+          var h = r.history || []
+          if (root.askReply === "" && h.length > 0) root.askReply = h[h.length - 1].agent
+        } catch (e) {}
+      }
     }
   }
   Process {
@@ -308,6 +414,128 @@ Panel {
         }
 
         Notice { visible: root.message !== ""; text: root.message; level: "crit" }
+
+        // ------------------------------------------------ ask the cloud agent (every tab)
+        RowLayout {
+          width: parent.width
+          spacing: Style.space(6)
+          TextField {
+            id: askField
+            Layout.fillWidth: true
+            foreground: root.foreground
+            placeholderText: "✦ Ask: «¿cómo voy de espacio?», «busca mi contrato», «deja offline Tesis»"
+            enabled: !root.asking
+            onAccepted: { root.ask(text); text = "" }
+            Keys.onEscapePressed: keyCatcher.forceActiveFocus()
+            onActiveFocusChanged: if (activeFocus && root.models.length === 0 && !askStateProc.running) askStateProc.running = true
+          }
+          PanelActionButton {
+            iconText: root.asking ? "󰑐" : "󰒊"
+            tooltipText: "Ask (local model)"
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+            onClicked: { root.ask(askField.text); askField.text = "" }
+          }
+        }
+        Flow {
+          visible: root.models.length > 0 || root.modelName !== ""
+          width: parent.width
+          spacing: Style.space(4)
+          Chip { label: "󰧑 " + (root.modelName || "model") + (root.modelPinned === "" ? "" : " 󰐃"); on: root.showModels; onClicked: root.showModels = !root.showModels }
+          Repeater {
+            model: root.showModels ? root.models : []
+            Chip { required property var modelData; label: modelData; on: modelData === root.modelName; onClicked: root.pickModel(modelData) }
+          }
+          Chip { visible: root.showModels && root.modelPinned !== ""; label: "Shared default"; onClicked: root.pickModel("default") }
+        }
+        Text {
+          visible: root.modelNote !== ""
+          width: parent.width
+          textFormat: Text.PlainText
+          text: "⚠ " + root.modelNote
+          color: root.urgent
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+          wrapMode: Text.WordWrap
+        }
+        Column {
+          visible: root.asking || root.askReply !== "" || root.askNote !== "" || root.askProps.length > 0
+          width: parent.width
+          spacing: Style.space(4)
+          Text {
+            visible: root.asking
+            width: parent.width
+            text: "Thinking… (local model)"
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+          }
+          Text {
+            visible: root.askReply !== "" && !root.asking
+            width: parent.width
+            textFormat: Text.PlainText
+            text: "✦ " + root.askReply
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.WordWrap
+          }
+          Text {
+            visible: root.askApplied.length > 0 && !root.asking
+            width: parent.width
+            textFormat: Text.PlainText
+            text: "Done: " + root.askApplied.join(" · ")
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+          Repeater {
+            model: root.askProps
+            RowLayout {
+              required property var modelData
+              width: parent.width
+              spacing: Style.space(6)
+              Text {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: modelData.action.label
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.WordWrap
+              }
+              Chip { label: "Apply"; onClicked: root.askApply(modelData.id) }
+            }
+          }
+          Flow {
+            visible: root.askProps.length > 0
+            width: parent.width
+            spacing: Style.space(4)
+            Chip { visible: root.askProps.length > 1; label: "Apply all"; onClicked: root.askApply("all") }
+            Chip { label: "Discard"; onClicked: { root.askProps = []; Quickshell.execDetached([root.ctl, "ask-discard"]) } }
+          }
+          Text {
+            visible: root.askDropped.length > 0 && !root.asking
+            width: parent.width
+            textFormat: Text.PlainText
+            text: "Not done: " + root.askDropped.join(" · ")
+            color: root.urgent
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+          Text {
+            visible: root.askNote !== ""
+            width: parent.width
+            textFormat: Text.PlainText
+            text: root.askNote
+            color: root.urgent
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+        }
       }
 
       Flickable {
@@ -335,5 +563,25 @@ Panel {
         }
       }
     }
+  }
+
+  component Chip: Rectangle {
+    id: chip
+    property string label: ""
+    property bool on: false
+    signal clicked()
+    radius: Style.space(4)
+    color: on ? Qt.alpha(root.foreground, 0.28) : chipMouse.containsMouse ? Qt.alpha(root.foreground, 0.18) : Qt.alpha(root.foreground, 0.08)
+    implicitWidth: chipText.implicitWidth + Style.space(14)
+    implicitHeight: chipText.implicitHeight + Style.space(6)
+    Text {
+      id: chipText
+      anchors.centerIn: parent
+      text: chip.label
+      color: root.foreground
+      font.family: root.fontFamily
+      font.pixelSize: Style.font.caption
+    }
+    MouseArea { id: chipMouse; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: chip.clicked() }
   }
 }
