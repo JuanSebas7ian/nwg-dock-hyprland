@@ -47,6 +47,11 @@ Panel {
   property bool asking: false
   property string askNote: ""
   property int asksLeft: -1
+  property var models: []
+  property string modelName: ""
+  property string modelPinned: ""
+  property string modelNote: ""
+  property bool showModels: false
   property var taste: null
   property bool tasteLoading: false
   readonly property string viewHint: openList ? ("playlist/album " + openList.name) : tab
@@ -140,6 +145,18 @@ Panel {
     askApplyProc.command = [backend, "ask-apply", id]
     askApplyProc.running = true
   }
+  function applyAgentState(r) {
+    root.models = r.models || []
+    root.modelName = r.model || ""
+    root.modelPinned = r.pinned || ""
+    root.modelNote = r.modelNote || ""
+  }
+  function pickModel(name) {
+    if (modelProc.running) return
+    showModels = false
+    modelProc.command = [backend, "model", name]
+    modelProc.running = true
+  }
   function loadTaste(force) {
     if (tasteProc.running) return
     tasteLoading = true
@@ -192,6 +209,7 @@ Panel {
         try {
           var r = JSON.parse(text)
           root.asksLeft = r.asksLeft === undefined ? root.asksLeft : r.asksLeft
+          if (r.model) { root.modelName = r.model; root.modelNote = r.modelNote || "" }
           if (!r.ok) { root.askNote = r.error || "The DJ did not answer"; return }
           root.askReply = r.reply || ""
           root.askApplied = r.applied || []
@@ -209,6 +227,19 @@ Panel {
       onStreamFinished: {
         root.tasteLoading = false
         try { root.taste = JSON.parse(text) } catch (e) {}
+      }
+    }
+  }
+  Process {
+    id: modelProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var r = JSON.parse(text)
+          if (r.ok === false) root.askNote = r.error || "Could not change the model"
+          else root.applyAgentState(r)
+        } catch (e) { root.askNote = "Could not change the model" }
       }
     }
   }
@@ -236,6 +267,7 @@ Panel {
           var r = JSON.parse(text)
           root.askProps = r.proposals || []
           root.asksLeft = r.asksLeft
+          root.applyAgentState(r)
           var h = r.history || []
           if (root.askReply === "" && h.length > 0) root.askReply = h[h.length - 1].agent
         } catch (e) {}
@@ -567,6 +599,27 @@ Panel {
               fontFamily: root.fontFamily
               onClicked: { root.ask(askField.text); askField.text = "" }
             }
+          }
+          Flow {
+            visible: root.models.length > 0 || root.modelName !== ""
+            width: parent.width
+            spacing: Style.space(4)
+            Chip { label: "󰧑 " + (root.modelName || "model") + (root.modelPinned === "" ? "" : " 󰐃"); on: root.showModels; onClicked: root.showModels = !root.showModels }
+            Repeater {
+              model: root.showModels ? root.models : []
+              Chip { required property var modelData; label: modelData; on: modelData === root.modelName; onClicked: root.pickModel(modelData) }
+            }
+            Chip { visible: root.showModels && root.modelPinned !== ""; label: "Shared default"; onClicked: root.pickModel("default") }
+          }
+          Text {
+            visible: root.modelNote !== ""
+            width: parent.width
+            textFormat: Text.PlainText
+            text: "⚠ " + root.modelNote
+            color: root.urgent
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
           }
           Column {
             visible: root.asking || root.askReply !== "" || root.askNote !== "" || root.askProps.length > 0

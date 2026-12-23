@@ -66,6 +66,8 @@ type Answer struct {
 	AsksLeft  int        `json:"asksLeft"`
 	AutoLeft  int        `json:"autoLeft"`
 	Error     string     `json:"error,omitempty"`
+	Model     string     `json:"model"`
+	ModelNote string     `json:"modelNote,omitempty"`
 }
 
 type Agent struct {
@@ -76,6 +78,10 @@ type Agent struct {
 	Dir    string // state dir of this agent
 	Last   LastURI
 	Brief  string
+	// Pick chooses the model right before each use (nil: keep Model). It falls back when the pinned one was deleted.
+	Pick   func(ctx context.Context) agentkit.Choice
+	note   string
+	models []string
 	// TasteFile caches the listening profile (the DJ reads it as context, it never computes it while you wait).
 	TasteFile string
 	PlayFn    func(ctx context.Context, r PlayRequest) error // default: Player.Play
@@ -253,6 +259,17 @@ type modelAction struct {
 type modelOut struct {
 	Reply   string        `json:"reply"`
 	Actions []modelAction `json:"actions"`
+}
+
+// useModel picks the model for this run; a fallback is reported to the user, not hidden.
+func (g *Agent) useModel(ctx context.Context) {
+	g.note = ""
+	if g.Pick == nil {
+		return
+	}
+	ch := g.Pick(ctx)
+	g.Model, g.note, g.models = ch.Model, ch.Note, ch.Available
+	g.Cfg.Model = ch.Pinned
 }
 
 func (g *Agent) callModel(ctx context.Context, msgs []agentkit.Message) (string, error) {
@@ -444,6 +461,7 @@ func (g *Agent) Ask(ctx context.Context, text, view string) Answer {
 	ans := Answer{Applied: []string{}, Proposals: []Proposal{}, Dropped: []string{}, Searched: []string{}}
 	fin := func(a Answer) Answer {
 		a.AsksLeft, a.AutoLeft = g.asks().Left(), g.auto().Left()
+		a.Model, a.ModelNote = g.Model.Name, g.note
 		return a
 	}
 	text = agentkit.Clean(text, 500)
@@ -459,6 +477,7 @@ func (g *Agent) Ask(ctx context.Context, text, view string) Answer {
 		return fin(ans)
 	}
 	g.asks().Charge(1)
+	g.useModel(ctx)
 
 	rf := newRefs()
 	data := g.context(ctx, view, rf)
@@ -675,6 +694,7 @@ func (g *Agent) Classify(ctx context.Context, names []string) map[string][]strin
 
 // Taste is the listening profile, with the model filling in the genres.
 func (g *Agent) Taste(ctx context.Context, force bool) Taste {
+	g.useModel(ctx)
 	return g.Cat.Taste(ctx, g.TasteFile, force, g.Classify)
 }
 
@@ -746,10 +766,14 @@ type AgentState struct {
 	AsksLeft  int             `json:"asksLeft"`
 	AutoLeft  int             `json:"autoLeft"`
 	Model     string          `json:"model"`
+	Pinned    string          `json:"pinned"`
+	Models    []string        `json:"models"`
+	ModelNote string          `json:"modelNote,omitempty"`
 	Off       bool            `json:"off"`
 }
 
-func (g *Agent) State() AgentState {
+func (g *Agent) State(ctx context.Context) AgentState {
+	g.useModel(ctx)
 	p := g.loadPending().Proposals
 	if p == nil {
 		p = []Proposal{}
@@ -759,7 +783,7 @@ func (g *Agent) State() AgentState {
 		h = []agentkit.Turn{}
 	}
 	sort.SliceStable(p, func(i, j int) bool { return p[i].ID < p[j].ID })
-	return AgentState{History: h, Proposals: p, AsksLeft: g.asks().Left(), AutoLeft: g.auto().Left(), Model: g.Model.Name, Off: g.Cfg.Off}
+	return AgentState{History: h, Proposals: p, AsksLeft: g.asks().Left(), AutoLeft: g.auto().Left(), Model: g.Model.Name, Pinned: g.Cfg.Model, Models: g.models, ModelNote: g.note, Off: g.Cfg.Off}
 }
 
 func (g *Agent) Clear() { g.hist().Clear(); g.Discard() }

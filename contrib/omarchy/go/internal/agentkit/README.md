@@ -15,6 +15,13 @@ Go for the backends (Rust stays for long-running services); no Python, no LangGr
 
 Config: `~/.config/omarchy-agents/config.json` (`model.{url,name,timeout,runner}`, `widgets.<name>.{maxAutoPerDay,maxAsksPerDay,autoLibraryWrites,off}`).
 
+## Choosing the model (every widget has it)
+- `ListModels` asks the local router what it serves now (loopback, loads nothing; embedding models are left out).
+- `Pick(widget)`: the widget's own pin (`widgets.<name>.model`) → the shared `model.name` → `gemma4-12b` → any chat model.
+  If what was asked for no longer exists (deleted, renamed) the agent **falls back and says so** (`modelNote`, shown in the panel); it never breaks.
+- `SetWidgetModel(widget, name|"default")` validates the name against the server before writing the config (atomic, keeps every other key).
+- Every widget backend exposes `models` and `model <name|default>`, and its panel a model chip next to the chat field.
+
 ## Rules every widget agent follows
 1. The model never sees or writes ids/URIs/paths: it gets short codes for what is on screen (or what a search it asked for returned) and only those resolve.
 2. Reversible things (play, queue, …) apply at once within the daily budget; changes to what you own (likes, lists, …) wait for a click and expire at 15 min.

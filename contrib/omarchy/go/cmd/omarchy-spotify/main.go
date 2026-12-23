@@ -40,6 +40,7 @@ const usage = `usage: omarchy-spotify <command>
   remember <uri>                  last song seen (cold start)
   heal                            fix playback now if spotifyd broke
   taste [--force]                 what you listen to most: genre families, rising genres, top artists (cached 6 h)
+  models | model <name|default>   local models you can pick for the DJ; "default" follows the shared choice
   ask <text> [--view v]           talk to the DJ (local model): plays right away, library changes wait for a click
   ask-state | ask-apply <id|all> | ask-discard | ask-clear
   watch                           follow spotifyd's log and heal automatically (service)`
@@ -71,7 +72,7 @@ func newApp() *app {
 	sys := spotify.UserSystemd{}
 	player := &spotify.Player{API: api, Sys: sys, Device: "Omarchy", Unit: "spotifyd.service"}
 	cfg := agentkit.Load()
-	ag := &spotify.Agent{Cat: nil, Player: player, Model: cfg.Model, Cfg: cfg.Widget("spotify"), Dir: agentkit.StateDir("spotify"),
+	ag := &spotify.Agent{Cat: nil, Pick: func(ctx context.Context) agentkit.Choice { return agentkit.Pick(ctx, agentkit.Load(), "spotify") }, Player: player, Model: cfg.Model, Cfg: cfg.Widget("spotify"), Dir: agentkit.StateDir("spotify"),
 		Last: spotify.LastURI(filepath.Join(barCache, "last-uri")), TasteFile: filepath.Join(barCache, "taste.json"), Brief: strings.TrimSpace(agentkit.Brief("spotify-dj") + "\n\n" + agentkit.Brief("generos-y-recomendaciones"))}
 	a := &app{
 		catalog: &spotify.Catalog{API: api, CacheFile: filepath.Join(barCache, "library.json")},
@@ -264,7 +265,18 @@ func (a *app) run(ctx context.Context, cmd string, args []string) int {
 		}
 		jsonout.Print(a.agent.Ask(ctx, args[0], view))
 	case "ask-state":
-		jsonout.Print(a.agent.State())
+		jsonout.Print(a.agent.State(ctx))
+	case "models":
+		jsonout.Print(a.agent.State(ctx))
+	case "model":
+		if len(args) < 1 {
+			return fail(errors.New("model needs a name or default"))
+		}
+		if err := agentkit.SetWidgetModel(ctx, "spotify", args[0]); err != nil {
+			return fail(err)
+		}
+		a.agent.Cfg = agentkit.Load().Widget("spotify")
+		jsonout.Print(a.agent.State(ctx))
 	case "ask-apply":
 		if len(args) < 1 {
 			return fail(errors.New("ask-apply needs an id or all"))

@@ -102,7 +102,7 @@ func TestAgentPlaysAtOnceButLibraryChangesWaitForAClick(t *testing.T) {
 	if err != nil || len(done) != 1 || fx.f.count("POST /playlists/3W46mmJBxfxjWhv65K4Vjk/items") != 1 {
 		t.Fatalf("%v %v", done, err)
 	}
-	if st := fx.ag.State(); len(st.Proposals) != 1 || st.Proposals[0].ID != "a1" {
+	if st := fx.ag.State(context.Background()); len(st.Proposals) != 1 || st.Proposals[0].ID != "a1" {
 		t.Fatalf("applied proposal should be gone: %+v", st.Proposals)
 	}
 	if _, err := fx.ag.Apply(context.Background(), "a9"); err == nil {
@@ -313,5 +313,20 @@ func TestAgentDoesNotPlayWhenYouSaidNotTo(t *testing.T) {
 	})
 	if a := fx.ag.Ask(context.Background(), "pon Liked, por favor", ""); len(a.Applied) != 1 {
 		t.Fatalf("%+v", a)
+	}
+}
+
+func TestAgentReportsTheModelAndAFallback(t *testing.T) {
+	fx := newAgentFixture(t)
+	fx.reply(t, func(func(string) string) string { return `{"reply":"ok","actions":[]}` })
+	fx.ag.Pick = func(context.Context) agentkit.Choice {
+		return agentkit.Choice{Model: agentkit.Model{Name: "gemma4-12b"}, Name: "gemma4-12b", Pinned: "borrado", Note: `model "borrado" is not available any more; using "gemma4-12b"`, Available: []string{"gemma4-12b"}}
+	}
+	a := fx.ag.Ask(context.Background(), "hola", "")
+	if a.Model != "gemma4-12b" || !strings.Contains(a.ModelNote, "borrado") {
+		t.Fatalf("the user must be told about the fallback: %+v", a)
+	}
+	if st := fx.ag.State(context.Background()); st.Pinned != "borrado" || len(st.Models) != 1 || st.ModelNote == "" {
+		t.Fatalf("%+v", st)
 	}
 }

@@ -32,10 +32,11 @@ type Model struct {
 
 // WidgetCfg are the per-widget limits; zero values mean the defaults below.
 type WidgetCfg struct {
-	MaxAutoPerDay     int  `json:"maxAutoPerDay"`     // changes applied without asking, per day (default 60)
-	MaxAsksPerDay     int  `json:"maxAsksPerDay"`     // questions to the model per day (default 200)
-	AutoLibraryWrites bool `json:"autoLibraryWrites"` // let the agent also change your library without asking
-	Off               bool `json:"off"`
+	MaxAutoPerDay     int    `json:"maxAutoPerDay"`     // changes applied without asking, per day (default 60)
+	MaxAsksPerDay     int    `json:"maxAsksPerDay"`     // questions to the model per day (default 200)
+	AutoLibraryWrites bool   `json:"autoLibraryWrites"` // let the agent also change your library without asking
+	Off               bool   `json:"off"`
+	Model             string `json:"model"` // pin a model for this widget ("" = the shared one)
 }
 
 // Config is ~/.config/omarchy-agents/config.json, shared by every widget agent.
