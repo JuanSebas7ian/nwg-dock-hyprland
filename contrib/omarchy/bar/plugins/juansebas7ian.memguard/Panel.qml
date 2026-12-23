@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import qs.Commons
@@ -17,6 +18,7 @@ Panel {
   manageIpc: false
 
   readonly property string bin: Quickshell.env("HOME") + "/.local/bin/omarchy-memguard"
+  readonly property string ctl: Quickshell.env("HOME") + "/.local/bin/omarchy-mem"
   readonly property color foreground: bar ? bar.foreground : Color.foreground
   readonly property color urgent: bar ? bar.urgent : Color.urgent
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
@@ -53,6 +55,60 @@ Panel {
     { id: "settings", label: "Settings", badge: enabled ? "" : "off", hot: false }
   ]
 
+  // ---- the agent (omarchy-mem): it explains and proposes; only a click changes a setting
+  property string askReply: ""
+  property var askProps: []
+  property var askDropped: []
+  property bool asking: false
+  property double askAt: 0
+  property string askNote: ""
+  property var models: []
+  property string modelName: ""
+  property string modelPinned: ""
+  property string modelNote: ""
+  property bool showModels: false
+  property var suggestions: []
+  property bool suggestAgain: false
+  property var insights: []
+  function loadSuggestions() {
+    if (suggestProc.running) { suggestAgain = true; return }
+    suggestAgain = false
+    suggestProc.command = [ctl, "suggest", "--view", tab]
+    suggestProc.running = true
+  }
+  function loadInsights() { if (!insightsProc.running) insightsProc.running = true }
+  function applyInsight(key) {
+    if (insightApplyProc.running) return
+    insightApplyProc.command = [ctl, "insight-apply", key]
+    insightApplyProc.running = true
+  }
+  function ask(q) {
+    q = String(q || "").trim()
+    if (q === "" || askProc.running) return
+    asking = true
+    askNote = ""
+    askAt = Date.now()
+    askProc.command = [ctl, "ask", q, "--view", tab]
+    askProc.running = true
+  }
+  function askApply(id) {
+    if (askApplyProc.running) return
+    askApplyProc.command = [ctl, "ask-apply", id]
+    askApplyProc.running = true
+  }
+  function applyAgentState(r) {
+    models = r.models || []
+    modelName = r.model || ""
+    modelPinned = r.pinned || ""
+    modelNote = r.modelNote || ""
+  }
+  function pickModel(name) {
+    if (modelProc.running) return
+    showModels = false
+    modelProc.command = [ctl, "model", name]
+    modelProc.running = true
+  }
+
   function setTab(id) { if (tabFiles[id]) tab = id }
   function stepTab(d) {
     var i = tabOrder.indexOf(tab)
@@ -88,13 +144,24 @@ Panel {
   onOpenedChanged: {
     if (opened) {
       refresh()
+      loadSuggestions()
+      loadInsights()
+      // proposals live 15 minutes: never show an old answer or an old Apply button
+      if (askAt > 0 && Date.now() - askAt > 15 * 60 * 1000) { askReply = ""; askProps = []; askDropped = [] }
+      if (!askStateProc.running) askStateProc.running = true
       Qt.callLater(function() { keyCatcher.forceActiveFocus() })
     } else {
       message = ""
       smoke = []
     }
   }
-  onTabChanged: { message = ""; loadTab() }
+  onTabChanged: { message = ""; loadTab(); if (opened) loadSuggestions() }
+  Timer {
+    interval: 60000
+    running: root.askProps.length > 0
+    repeat: true
+    onTriggered: if (root.askAt > 0 && Date.now() - root.askAt > 15 * 60 * 1000) { root.askProps = []; root.askReply = "" }
+  }
 
   Timer {
     interval: root.opened ? 2000 : 10000
@@ -130,6 +197,94 @@ Panel {
         root.busy = ""
         poll.running = false
         root.refresh()
+      }
+    }
+  }
+  Process {
+    id: suggestProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try { var r = JSON.parse(text); root.suggestions = r.ok ? (r.suggestions || []) : [] } catch (e) { root.suggestions = [] }
+        if (root.suggestAgain) root.loadSuggestions()
+      }
+    }
+  }
+  Process {
+    id: insightsProc
+    command: [root.ctl, "insights"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: { try { var r = JSON.parse(text); root.insights = r.ok ? (r.insights || []) : [] } catch (e) {} }
+    }
+  }
+  Process {
+    id: insightApplyProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var r = JSON.parse(text)
+          root.messageBad = !r.ok
+          root.message = r.ok ? ("Saved: " + (r.applied || []).join(", ")) : (r.error || "Could not apply")
+        } catch (e) { root.messageBad = true; root.message = "Could not apply" }
+        root.refresh()
+        root.loadInsights()
+      }
+    }
+  }
+  Process {
+    id: askProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.asking = false
+        try {
+          var r = JSON.parse(text)
+          if (r.model) { root.modelName = r.model; root.modelNote = r.modelNote || "" }
+          if (!r.ok) { root.askNote = r.error || "The agent did not answer"; return }
+          root.askReply = r.reply || ""
+          root.askProps = r.proposals || []
+          root.askDropped = r.dropped || []
+        } catch (e) { root.askNote = "The agent did not answer" }
+      }
+    }
+  }
+  Process {
+    id: askStateProc
+    command: [root.ctl, "ask-state"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try { var r = JSON.parse(text); root.askProps = r.proposals || []; root.applyAgentState(r) } catch (e) {}
+      }
+    }
+  }
+  Process {
+    id: askApplyProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var r = JSON.parse(text)
+          root.askNote = r.ok ? ("Saved: " + (r.applied || []).join(", ")) : (r.error || "Could not apply")
+        } catch (e) { root.askNote = "Could not apply" }
+        askStateProc.running = true
+        root.refresh()
+        root.loadInsights()
+      }
+    }
+  }
+  Process {
+    id: modelProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var r = JSON.parse(text)
+          if (r.ok === false) root.askNote = r.error || "Could not change the model"
+          else root.applyAgentState(r)
+        } catch (e) { root.askNote = "Could not change the model" }
       }
     }
   }
@@ -254,6 +409,156 @@ Panel {
           visible: root.message !== ""
           text: root.message
           level: root.messageBad ? "crit" : "info"
+        }
+
+        // ------------------------------------------------ ask the Memory guard agent (every tab)
+        RowLayout {
+          width: parent.width
+          spacing: Style.space(6)
+          TextField {
+            id: askField
+            Layout.fillWidth: true
+            foreground: root.foreground
+            placeholderText: "✦ Ask: «¿está bien mi memoria?», «¿quién usa la VRAM?», «avisa más tarde»"
+            enabled: !root.asking
+            onAccepted: { root.ask(text); text = "" }
+            Keys.onEscapePressed: keyCatcher.forceActiveFocus()
+            onActiveFocusChanged: if (activeFocus && root.models.length === 0 && !askStateProc.running) askStateProc.running = true
+          }
+          PanelActionButton {
+            iconText: root.asking ? "󰑐" : "󰒊"
+            tooltipText: "Ask (local model)"
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+            onClicked: { root.ask(askField.text); askField.text = "" }
+          }
+        }
+        Flow {
+          visible: root.suggestions.length > 0 && !root.asking
+          width: parent.width
+          spacing: Style.space(4)
+          Repeater {
+            model: root.suggestions
+            Chip { required property var modelData; label: "✦ " + modelData.label; onClicked: root.ask(modelData.ask) }
+          }
+        }
+        Flow {
+          visible: root.models.length > 0 || root.modelName !== ""
+          width: parent.width
+          spacing: Style.space(4)
+          Chip { label: "󰧑 " + (root.modelName || "model") + (root.modelPinned === "" ? "" : " 󰐃"); on: root.showModels; onClicked: root.showModels = !root.showModels }
+          Repeater {
+            model: root.showModels ? root.models : []
+            Chip { required property var modelData; label: modelData; on: modelData === root.modelName; onClicked: root.pickModel(modelData) }
+          }
+          Chip { visible: root.showModels && root.modelPinned !== ""; label: "Shared default"; onClicked: root.pickModel("default") }
+        }
+        Text {
+          visible: root.modelNote !== ""
+          width: parent.width
+          textFormat: Text.PlainText
+          text: "⚠ " + root.modelNote
+          color: root.urgent
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+          wrapMode: Text.WordWrap
+        }
+        Column {
+          visible: root.asking || root.askReply !== "" || root.askNote !== "" || root.askProps.length > 0
+          width: parent.width
+          spacing: Style.space(4)
+          Text {
+            visible: root.asking
+            width: parent.width
+            text: "Thinking… (local model)"
+            color: root.foreground
+            opacity: 0.6
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+          }
+          Text {
+            visible: root.askReply !== "" && !root.asking
+            width: parent.width
+            textFormat: Text.PlainText
+            text: "✦ " + root.askReply
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.WordWrap
+          }
+          Repeater {
+            model: root.askProps
+            RowLayout {
+              required property var modelData
+              width: parent.width
+              spacing: Style.space(6)
+              Text {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: modelData.action.label
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.WordWrap
+              }
+              Chip { label: "Apply"; onClicked: root.askApply(modelData.id) }
+            }
+          }
+          Flow {
+            visible: root.askProps.length > 0
+            width: parent.width
+            spacing: Style.space(4)
+            Chip { visible: root.askProps.length > 1; label: "Apply all"; onClicked: root.askApply("all") }
+            Chip { label: "Discard"; onClicked: { root.askProps = []; Quickshell.execDetached([root.ctl, "ask-discard"]) } }
+          }
+          Text {
+            visible: root.askDropped.length > 0 && !root.asking
+            width: parent.width
+            textFormat: Text.PlainText
+            text: "Not done: " + root.askDropped.join(" · ")
+            color: root.urgent
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+          Text {
+            visible: root.askNote !== ""
+            width: parent.width
+            textFormat: Text.PlainText
+            text: root.askNote
+            color: root.urgent
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+        }
+        // what the code itself notices (not the model), with a one-click change when there is a safe one
+        Column {
+          visible: root.tab === "overview" && root.insights.length > 0
+          width: parent.width
+          spacing: Style.space(4)
+          Repeater {
+            model: root.insights
+            RowLayout {
+              required property var modelData
+              width: parent.width
+              spacing: Style.space(6)
+              Text {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: (modelData.level === "warn" || modelData.level === "crit" ? "⚠ " : "• ") + modelData.title
+                color: modelData.level === "warn" || modelData.level === "crit" ? root.urgent : root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.WordWrap
+              }
+              Chip {
+                visible: !!modelData.action
+                label: modelData.action ? modelData.action.label : ""
+                onClicked: root.applyInsight(modelData.key)
+              }
+            }
+          }
         }
       }
 

@@ -54,3 +54,22 @@ same agent and guardrails as typing it. `Set.Check` (run by each widget's tests)
 duplicates, long labels, questions that are not sentences, and any that push a change or a secret (delete, upload, share,
 passwords, tokens). Add a screen to the panel = add its suggestions, or the tests (and `agents/smoke.sh`) fail.
 Smoke test (real binaries, isolated state, stand-in for Pi): `contrib/omarchy/agents/smoke.sh [--live]`.
+
+## Memory guard (`internal/memagent`, CLI `omarchy-mem`)
+
+The agent of the Memory guard widget. `omarchy-memguard` (Rust) decides *when* to act on RAM and VRAM; the agent only
+explains what it sees and proposes changes to the guard's own **settings**, which a click applies.
+
+- **Read-only commands from a closed list** (`Allowed`): `omarchy-memguard status|ui|explain|smoke`, `ps` without command
+  lines, `nvidia-smi` compute apps, `free -b`. No sudo, no shell, no kill, no `systemctl`, no cache dropping.
+- **Changes** go through `omarchy-memguard set|add|remove|reset` only (`AllowedEdit`: key/list/name shapes checked), always as
+  a proposal with Apply, validated again at click time against a fresh snapshot (a forged `pending.json` is refused).
+- **Rules in code** (`CheckSet`): schema range, at most ×2 per proposal, level order kept (panic < crit < warn; VRAM likewise),
+  `psiConfirm <= psiWarn`; `enabled -> 0` only if the user's own request asked to stop the guard.
+- **Lists**: apps are referred to by code A1…A25 (never by free text); the desktop can't be made «ordinary», mounts/audio/the
+  desktop/the AI stack are never made pausable; only names in the user's list can be removed from it.
+- **Insights** are computed by code (`Insights`), shown on Overview, and carry a one-click change only when it passes the same
+  checks (`omarchy-mem insight-apply <key>`).
+- Budgets: questions per day (shared), 60 lookups, 20 changes; proposals expire after 15 minutes; audit in `actions.jsonl`.
+- Skill: `~/.agents/kb/Skills/memoria-vram-guardian/`. Tests: `internal/memagent` (+ `agents/smoke.sh`, 21 Memory checks).
+

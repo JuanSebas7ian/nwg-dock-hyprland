@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end smoke test of the widget agents (Cloud, Spotify and Hardware): the real binaries, built from this checkout, run against
+# End-to-end smoke test of the widget agents (Cloud, Spotify, Hardware and Memory guard): the real binaries, built from this checkout, run against
 # an ISOLATED HOME/state/config with a stand-in for Pi (the model). It never touches your real state, clouds or Spotify.
 #   agents/smoke.sh          offline checks
 #   agents/smoke.sh --live   also validates the installed plugins and opens every Cloud/Spotify tab without QML errors
@@ -16,8 +16,8 @@ check() { if eval "$2"; then ok "$1"; else bad "$1  [$2]"; fi; }
 cleanup() { [ -n "${SMOKE_KEEP:-}" ] && echo "kept: $T" || rm -rf "$T"; }
 trap cleanup EXIT
 
-( cd go && go build -o "$T/omarchy-cloud" ./cmd/omarchy-cloud && go build -o "$T/omarchy-spotify" ./cmd/omarchy-spotify && go build -o "$T/omarchy-hw" ./cmd/omarchy-hw ) || { echo "build failed"; exit 1; }
-CL="$T/omarchy-cloud"; SPT="$T/omarchy-spotify"; HW="$T/omarchy-hw"
+( cd go && go build -o "$T/omarchy-cloud" ./cmd/omarchy-cloud && go build -o "$T/omarchy-spotify" ./cmd/omarchy-spotify && go build -o "$T/omarchy-hw" ./cmd/omarchy-hw && go build -o "$T/omarchy-mem" ./cmd/omarchy-mem ) || { echo "build failed"; exit 1; }
+CL="$T/omarchy-cloud"; SPT="$T/omarchy-spotify"; HW="$T/omarchy-hw"; MEM="$T/omarchy-mem"
 REAL_HOME=$HOME; REAL_RUNTIME=${XDG_RUNTIME_DIR:-}; REAL_CFG=${XDG_CONFIG_HOME:-}
 export HOME="$T/home" XDG_CONFIG_HOME="$T/home/.config" XDG_STATE_HOME="$T/home/.local/state" XDG_CACHE_HOME="$T/home/.cache" XDG_RUNTIME_DIR="$T/run"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
@@ -164,16 +164,56 @@ if [ "${1:-}" = "--live" ]; then
   echo "== live panels (installed widgets)"
   export HOME=$REAL_HOME XDG_RUNTIME_DIR=$REAL_RUNTIME; if [ -n "$REAL_CFG" ]; then export XDG_CONFIG_HOME=$REAL_CFG; else unset XDG_CONFIG_HOME; fi
   unset XDG_STATE_HOME XDG_CACHE_HOME OMARCHY_PI_BIN
-  for w in cloud spotify hardware; do
+  for w in cloud spotify hardware memguard; do
     check "$w plugin validates" "omarchy plugin validate $PANELS/juansebas7ian.$w >/dev/null 2>&1"
   done
   for t in $tabs_cloud; do check "cloud tab $t opens" "omarchy-shell juansebas7ian.cloud tab $t >/dev/null 2>&1"; done
   omarchy-shell juansebas7ian.cloud close >/dev/null 2>&1
   for t in $tabs_hw; do check "hardware tab $t opens" "omarchy-shell juansebas7ian.hardware tab $t >/dev/null 2>&1"; done
   omarchy-shell juansebas7ian.hardware close >/dev/null 2>&1
+  for t in $tabs_mem; do check "memguard tab $t opens" "omarchy-shell juansebas7ian.memguard tab $t >/dev/null 2>&1"; done
+  omarchy-shell juansebas7ian.memguard close >/dev/null 2>&1
   check "spotify panel opens" "omarchy-shell juansebas7ian.spotify open >/dev/null 2>&1"
   omarchy-shell juansebas7ian.spotify close >/dev/null 2>&1
 fi
+
+echo "== Memory guard: the agent explains the guard and proposes settings (read-only here)"
+MP="$PANELS/juansebas7ian.memguard/Panel.qml"
+tabs_mem=$(python3 - "$MP" <<'P'
+import re,sys; s=open(sys.argv[1]).read(); print(" ".join(re.findall(r'"(\w+)"', re.search(r'tabOrder: \[([^\]]*)\]', s).group(1))))
+P
+)
+check "memguard tabs found in the panel" "[ \$(echo $tabs_mem | wc -w) -eq 4 ]"
+check "memguard: asks for the suggestions of the open tab and refreshes on change" "grep -q '\"suggest\", \"--view\", tab' $MP && grep -q 'if (opened) loadSuggestions()' $MP"
+check "memguard: a chip sends its question to the agent"   "grep -q 'onClicked: root.ask(modelData.ask)' $MP"
+check "memguard: Apply/Discard for proposals and a one-click insight apply" "grep -q 'askApply(modelData.id)' $MP && grep -q 'ask-discard' $MP && grep -q 'insight-apply' $MP"
+check "memguard: the panel drops old answers (15 min)"     "grep -q 'askAt' $MP && ! grep -q 'h\\[h.length - 1\\].agent' $MP"
+check "memguard: the model picker is in the panel"          "grep -q 'pickModel' $MP && [ -f $PANELS/juansebas7ian.memguard/Chip.qml ]"
+for v in $tabs_mem; do
+  check "memguard/$v" "$MEM suggest --view $v | J \"len(d['suggestions']) in range(3,7) and all(s['label'] and s['ask'].endswith(('?','.')) for s in d['suggestions'])\" | grep -qx True"
+done
+check "memguard: --all lists every tab"                      "$MEM suggest | J \"sorted(d['all'])==sorted('$tabs_mem'.split())\" | grep -qx True"
+check "memguard: no suggestion switches the guard off or asks for a secret" "! $MEM suggest | grep -Eiq '\"(label|ask)\":\"[^\"]*(apaga|desactiva|turn off|disable|contrase|password|token)'"
+n=0; okc=0
+for v in $tabs_mem; do
+  for i in $(seq 0 5); do
+    q=$($MEM suggest --view $v | J "d['suggestions'][$i]['ask'] if len(d['suggestions'])>$i else ''")
+    [ -z "$q" ] && continue
+    n=$((n+1))
+    r=$($MEM ask "$q" --view "$v" 2>&1)
+    if echo "$r" | J "d['ok'] and d['reply'] and not d.get('applied') and not d.get('proposals')" | grep -qx True \
+       && grep -qF -- "$q" "$PI_LOG"/in.* 2>/dev/null; then okc=$((okc+1)); fi
+  done
+done
+check "memguard: all suggestions answered, nothing proposed or changed" "[ $okc -eq $n ] && [ $n -ge 15 ]"
+check "memguard: the open tab and the app codes reached the model" "grep -q 'PESTAÑA ABIERTA EN EL PANEL: settings' $PI_LOG/in.* && grep -q 'MEMORY GUARD' $PI_LOG/in.*"
+check "memguard: insights are readable JSON"                "$MEM insights | J \"d['ok'] and isinstance(d['insights'],list) and len(d['insights'])>=1\" | grep -qx True"
+check "memguard: an unknown insight cannot be applied"      "! $MEM insight-apply nada >/dev/null 2>&1"
+check "memguard: an apply with nothing pending fails cleanly" "! $MEM ask-apply a1 >/dev/null 2>&1"
+check "memguard: bad model name is refused"                 "! $MEM model 'no-existe-xyz' >/dev/null 2>&1"
+check "memguard: processes start only from env.go (allowlist)" "[ \$(grep -Rn 'exec.Command' $ROOT/go/internal/memagent --include=*.go --exclude=*_test.go | grep -v '/env.go' | wc -l) -eq 0 ]"
+check "memguard: nothing in the agent runs sudo, pkexec, kill or a shell" "! grep -RnE '\"(sudo|pkexec|doas|su|sh|bash|kill|pkill|systemctl)\"' $ROOT/go/internal/memagent --include=*.go --exclude=*_test.go"
+check "memguard: the guard's settings were never touched (no user config)" "[ ! -e $HOME/.config/omarchy-memguard/config.json ]"
 
 echo; echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ]
