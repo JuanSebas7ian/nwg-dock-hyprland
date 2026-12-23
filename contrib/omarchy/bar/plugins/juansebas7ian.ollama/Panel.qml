@@ -17,6 +17,7 @@ Panel {
   manageIpc: false
 
   readonly property string ctl: Quickshell.env("HOME") + "/.local/bin/omarchy-llm"
+  readonly property string aictl: Quickshell.env("HOME") + "/.local/bin/omarchy-ai"
   readonly property color foreground: bar ? bar.foreground : Color.foreground
   readonly property color urgent: bar ? bar.urgent : Color.urgent
   readonly property color dim: Qt.darker(foreground, 1.55)
@@ -65,6 +66,64 @@ Panel {
   readonly property var hfPicked: hfFiles.filter(function(f) { return f.quant === hfPick })[0] || null
   property var pi: null
   readonly property string piBin: Quickshell.env("HOME") + "/.local/bin/omarchy-agent-usage-pi"
+
+  // ---- the agent (omarchy-ai): it explains and proposes; only a click changes anything
+  property string askReply: ""
+  property var askProps: []
+  property var askDropped: []
+  property bool asking: false
+  property bool applyingAsk: false
+  property double askAt: 0
+  property string askNote: ""
+  property var aiModels: []
+  property string aiModelName: ""
+  property string aiModelPinned: ""
+  property string aiModelNote: ""
+  property bool showAiModels: false
+  property var suggestions: []
+  property bool suggestAgain: false
+  property var insights: []
+  function loadSuggestions() {
+    if (suggestProc.running) { suggestAgain = true; return }
+    suggestAgain = false
+    suggestProc.command = [aictl, "suggest", "--view", tab]
+    suggestProc.running = true
+  }
+  function loadInsights() { if (!insightsProc.running) insightsProc.running = true }
+  function applyInsight(key) {
+    if (insightApplyProc.running) return
+    applyingAsk = true
+    insightApplyProc.command = [aictl, "insight-apply", key]
+    insightApplyProc.running = true
+  }
+  function ask(q) {
+    q = String(q || "").trim()
+    if (q === "" || askProc.running) return
+    asking = true
+    askNote = ""
+    askAt = Date.now()
+    askProc.command = [aictl, "ask", q, "--view", tab]
+    askProc.running = true
+  }
+  function askApply(id) {
+    if (askApplyProc.running) return
+    applyingAsk = true
+    askNote = ""
+    askApplyProc.command = [aictl, "ask-apply", id]
+    askApplyProc.running = true
+  }
+  function applyAgentState(r) {
+    aiModels = r.models || []
+    aiModelName = r.model || ""
+    aiModelPinned = r.pinned || ""
+    aiModelNote = r.modelNote || ""
+  }
+  function pickAiModel(name) {
+    if (aiModelProc.running) return
+    showAiModels = false
+    aiModelProc.command = [aictl, "model", name]
+    aiModelProc.running = true
+  }
 
   property string pullName: ""
   property string pullStatus: ""
@@ -173,9 +232,15 @@ Panel {
 
   onOpenedChanged: if (opened) {
     refresh()
+    loadSuggestions()
+    loadInsights()
+    // proposals live 15 minutes: never show an old answer or an old Apply button
+    if (askAt > 0 && Date.now() - askAt > 15 * 60 * 1000) { askReply = ""; askProps = []; askDropped = [] }
+    if (!askStateProc.running) askStateProc.running = true
     Qt.callLater(function() { keyCatcher.forceActiveFocus() })
   }
   onTabChanged: {
+    if (opened) loadSuggestions()
     if (tab === "pi") loadPi()
     if (tab === "ollama" && olResults.length === 0) search("")
     if (tab === "hf" && hfResults.length === 0) search("")
@@ -188,8 +253,103 @@ Panel {
     triggeredOnStart: true
     onTriggered: root.refresh()
   }
+  Timer {
+    interval: 60000
+    running: root.askProps.length > 0
+    repeat: true
+    onTriggered: if (root.askAt > 0 && Date.now() - root.askAt > 15 * 60 * 1000) { root.askProps = []; root.askReply = "" }
+  }
   Timer { id: confirmTimer; interval: 3000; onTriggered: root.confirmDelete = "" }
 
+  Process {
+    id: suggestProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try { var r = JSON.parse(text); root.suggestions = r.ok ? (r.suggestions || []) : [] } catch (e) { root.suggestions = [] }
+        if (root.suggestAgain) root.loadSuggestions()
+      }
+    }
+  }
+  Process {
+    id: insightsProc
+    command: [root.aictl, "insights"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: { try { var r = JSON.parse(text); root.insights = r.ok ? (r.insights || []) : [] } catch (e) {} }
+    }
+  }
+  Process {
+    id: insightApplyProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.applyingAsk = false
+        try {
+          var r = JSON.parse(text)
+          root.say(r.ok ? ("Done: " + (r.applied || []).join(", ")) : (r.error || "Could not apply"), !r.ok)
+        } catch (e) { root.say("Could not apply", true) }
+        root.refresh()
+        root.loadInsights()
+      }
+    }
+  }
+  Process {
+    id: askProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.asking = false
+        try {
+          var r = JSON.parse(text)
+          if (r.model) { root.aiModelName = r.model; root.aiModelNote = r.modelNote || "" }
+          if (!r.ok) { root.askNote = r.error || "The agent did not answer"; return }
+          root.askReply = r.reply || ""
+          root.askProps = r.proposals || []
+          root.askDropped = r.dropped || []
+        } catch (e) { root.askNote = "The agent did not answer" }
+      }
+    }
+  }
+  Process {
+    id: askStateProc
+    command: [root.aictl, "ask-state"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try { var r = JSON.parse(text); root.askProps = r.proposals || []; root.applyAgentState(r) } catch (e) {}
+      }
+    }
+  }
+  Process {
+    id: askApplyProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.applyingAsk = false
+        try {
+          var r = JSON.parse(text)
+          root.askNote = r.ok ? ("Done: " + (r.applied || []).join(", ")) : (r.error || "Could not apply")
+        } catch (e) { root.askNote = "Could not apply" }
+        askStateProc.running = true
+        root.refresh()
+        root.loadInsights()
+      }
+    }
+  }
+  Process {
+    id: aiModelProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var r = JSON.parse(text)
+          if (r.ok === false) root.askNote = r.error || "Could not change the model"
+          else root.applyAgentState(r)
+        } catch (e) { root.askNote = "Could not change the model" }
+      }
+    }
+  }
   Process {
     id: statusProcess
     command: [root.ctl, "status"]
@@ -383,6 +543,152 @@ Panel {
             Chip { label: "Hugging Face"; on: root.tab === "hf"; onClicked: root.tab = "hf" }
             Chip { label: "Pi"; on: root.tab === "pi"; onClicked: root.tab = "pi" }
             Chip { label: "Settings"; on: root.tab === "settings"; onClicked: root.tab = "settings" }
+          }
+
+          // ============================================== ask the Local AI agent (every tab)
+          RowLayout {
+            width: parent.width
+            spacing: Style.space(6)
+            TextField {
+              id: askField
+              Layout.fillWidth: true
+              foreground: root.foreground
+              placeholderText: "✦ Ask: «¿qué modelos tengo?», «busca un modelo de código», «carga gemma»"
+              enabled: !root.asking
+              onAccepted: { root.ask(text); text = "" }
+              Keys.onEscapePressed: keyCatcher.forceActiveFocus()
+              onActiveFocusChanged: if (activeFocus && root.aiModels.length === 0 && !askStateProc.running) askStateProc.running = true
+            }
+            PanelActionButton {
+              iconText: root.asking ? "󰑐" : "󰒊"
+              tooltipText: "Ask (local model)"
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              onClicked: { root.ask(askField.text); askField.text = "" }
+            }
+          }
+          Flow {
+            visible: root.suggestions.length > 0 && !root.asking
+            width: parent.width
+            spacing: Style.space(4)
+            Repeater {
+              model: root.suggestions
+              Chip { required property var modelData; label: "✦ " + modelData.label; onClicked: root.ask(modelData.ask) }
+            }
+          }
+          Flow {
+            visible: root.aiModels.length > 0 || root.aiModelName !== ""
+            width: parent.width
+            spacing: Style.space(4)
+            Chip { label: "󰧑 " + (root.aiModelName || "model") + (root.aiModelPinned === "" ? "" : " 󰐃"); on: root.showAiModels; onClicked: root.showAiModels = !root.showAiModels }
+            Repeater {
+              model: root.showAiModels ? root.aiModels : []
+              Chip { required property var modelData; label: modelData; on: modelData === root.aiModelName; onClicked: root.pickAiModel(modelData) }
+            }
+            Chip { visible: root.showAiModels && root.aiModelPinned !== ""; label: "Shared default"; onClicked: root.pickAiModel("default") }
+          }
+          Text {
+            visible: root.aiModelNote !== ""
+            width: parent.width
+            textFormat: Text.PlainText
+            text: "⚠ " + root.aiModelNote
+            color: root.urgent
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+          Column {
+            visible: root.asking || root.applyingAsk || root.askReply !== "" || root.askNote !== "" || root.askProps.length > 0
+            width: parent.width
+            spacing: Style.space(4)
+            Text {
+              visible: root.asking || root.applyingAsk
+              width: parent.width
+              text: root.applyingAsk ? "Applying… (loading a big model can take a minute)" : "Thinking… (local model; it may search first)"
+              color: root.foreground
+              opacity: 0.6
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+            }
+            Text {
+              visible: root.askReply !== "" && !root.asking
+              width: parent.width
+              textFormat: Text.PlainText
+              text: "✦ " + root.askReply
+              color: root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+              wrapMode: Text.WordWrap
+            }
+            Repeater {
+              model: root.askProps
+              RowLayout {
+                required property var modelData
+                width: parent.width
+                spacing: Style.space(6)
+                Text {
+                  Layout.fillWidth: true
+                  textFormat: Text.PlainText
+                  text: modelData.action.label
+                  color: modelData.action.type === "delete" ? root.urgent : root.foreground
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.WordWrap
+                }
+                Chip { label: modelData.action.type === "delete" ? "Delete" : "Apply"; onClicked: root.askApply(modelData.id) }
+              }
+            }
+            Flow {
+              visible: root.askProps.length > 0
+              width: parent.width
+              spacing: Style.space(4)
+              Chip { visible: root.askProps.length > 1; label: "Apply all (not deletions)"; onClicked: root.askApply("all") }
+              Chip { label: "Discard"; onClicked: { root.askProps = []; Quickshell.execDetached([root.aictl, "ask-discard"]) } }
+            }
+            Text {
+              visible: root.askDropped.length > 0 && !root.asking
+              width: parent.width
+              textFormat: Text.PlainText
+              text: "Not done: " + root.askDropped.join(" · ")
+              color: root.urgent
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+            Text {
+              visible: root.askNote !== ""
+              width: parent.width
+              textFormat: Text.PlainText
+              text: root.askNote
+              color: root.urgent
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+          }
+          // what the code itself notices (not the model), with a one-click change when there is a safe one
+          Column {
+            visible: root.tab === "installed" && root.insights.length > 0
+            width: parent.width
+            spacing: Style.space(4)
+            Repeater {
+              model: root.insights
+              RowLayout {
+                required property var modelData
+                width: parent.width
+                spacing: Style.space(6)
+                Text {
+                  Layout.fillWidth: true
+                  textFormat: Text.PlainText
+                  text: (modelData.level === "warn" ? "⚠ " : "• ") + modelData.title
+                  color: modelData.level === "warn" ? root.urgent : root.foreground
+                  font.family: root.fontFamily
+                  font.pixelSize: Style.font.caption
+                  wrapMode: Text.WordWrap
+                }
+                Chip { visible: !!modelData.action; label: modelData.action ? modelData.action.label : ""; onClicked: root.applyInsight(modelData.key) }
+              }
+            }
           }
 
           Text {

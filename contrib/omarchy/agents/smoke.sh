@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end smoke test of the widget agents (Cloud, Spotify, Hardware and Memory guard): the real binaries, built from this checkout, run against
+# End-to-end smoke test of the widget agents (Cloud, Spotify, Hardware, Memory guard and Local AI): the real binaries, built from this checkout, run against
 # an ISOLATED HOME/state/config with a stand-in for Pi (the model). It never touches your real state, clouds or Spotify.
 #   agents/smoke.sh          offline checks
 #   agents/smoke.sh --live   also validates the installed plugins and opens every Cloud/Spotify tab without QML errors
@@ -16,8 +16,8 @@ check() { if eval "$2"; then ok "$1"; else bad "$1  [$2]"; fi; }
 cleanup() { [ -n "${SMOKE_KEEP:-}" ] && echo "kept: $T" || rm -rf "$T"; }
 trap cleanup EXIT
 
-( cd go && go build -o "$T/omarchy-cloud" ./cmd/omarchy-cloud && go build -o "$T/omarchy-spotify" ./cmd/omarchy-spotify && go build -o "$T/omarchy-hw" ./cmd/omarchy-hw && go build -o "$T/omarchy-mem" ./cmd/omarchy-mem ) || { echo "build failed"; exit 1; }
-CL="$T/omarchy-cloud"; SPT="$T/omarchy-spotify"; HW="$T/omarchy-hw"; MEM="$T/omarchy-mem"
+( cd go && go build -o "$T/omarchy-cloud" ./cmd/omarchy-cloud && go build -o "$T/omarchy-spotify" ./cmd/omarchy-spotify && go build -o "$T/omarchy-hw" ./cmd/omarchy-hw && go build -o "$T/omarchy-mem" ./cmd/omarchy-mem && go build -o "$T/omarchy-ai" ./cmd/omarchy-ai ) || { echo "build failed"; exit 1; }
+CL="$T/omarchy-cloud"; SPT="$T/omarchy-spotify"; HW="$T/omarchy-hw"; MEM="$T/omarchy-mem"; AI="$T/omarchy-ai"
 REAL_HOME=$HOME; REAL_RUNTIME=${XDG_RUNTIME_DIR:-}; REAL_CFG=${XDG_CONFIG_HOME:-}
 export HOME="$T/home" XDG_CONFIG_HOME="$T/home/.config" XDG_STATE_HOME="$T/home/.local/state" XDG_CACHE_HOME="$T/home/.cache" XDG_RUNTIME_DIR="$T/run"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
@@ -164,7 +164,7 @@ if [ "${1:-}" = "--live" ]; then
   echo "== live panels (installed widgets)"
   export HOME=$REAL_HOME XDG_RUNTIME_DIR=$REAL_RUNTIME; if [ -n "$REAL_CFG" ]; then export XDG_CONFIG_HOME=$REAL_CFG; else unset XDG_CONFIG_HOME; fi
   unset XDG_STATE_HOME XDG_CACHE_HOME OMARCHY_PI_BIN
-  for w in cloud spotify hardware memguard; do
+  for w in cloud spotify hardware memguard ollama; do
     check "$w plugin validates" "omarchy plugin validate $PANELS/juansebas7ian.$w >/dev/null 2>&1"
   done
   for t in $tabs_cloud; do check "cloud tab $t opens" "omarchy-shell juansebas7ian.cloud tab $t >/dev/null 2>&1"; done
@@ -173,6 +173,8 @@ if [ "${1:-}" = "--live" ]; then
   omarchy-shell juansebas7ian.hardware close >/dev/null 2>&1
   for t in $tabs_mem; do check "memguard tab $t opens" "omarchy-shell juansebas7ian.memguard tab $t >/dev/null 2>&1"; done
   omarchy-shell juansebas7ian.memguard close >/dev/null 2>&1
+  for t in $tabs_ai; do check "localai tab $t opens" "omarchy-shell juansebas7ian.ollama tab $t >/dev/null 2>&1"; done
+  omarchy-shell juansebas7ian.ollama close >/dev/null 2>&1
   check "spotify panel opens" "omarchy-shell juansebas7ian.spotify open >/dev/null 2>&1"
   omarchy-shell juansebas7ian.spotify close >/dev/null 2>&1
 fi
@@ -214,6 +216,47 @@ check "memguard: bad model name is refused"                 "! $MEM model 'no-ex
 check "memguard: processes start only from env.go (allowlist)" "[ \$(grep -Rn 'exec.Command' $ROOT/go/internal/memagent --include=*.go --exclude=*_test.go | grep -v '/env.go' | wc -l) -eq 0 ]"
 check "memguard: nothing in the agent runs sudo, pkexec, kill or a shell" "! grep -RnE '\"(sudo|pkexec|doas|su|sh|bash|kill|pkill|systemctl)\"' $ROOT/go/internal/memagent --include=*.go --exclude=*_test.go"
 check "memguard: the guard's settings were never touched (no user config)" "[ ! -e $HOME/.config/omarchy-memguard/config.json ]"
+
+echo "== Local AI: the agent explains the models and proposes (read-only here)"
+AP="$PANELS/juansebas7ian.ollama/Panel.qml"
+tabs_ai=$(python3 - "$AP" <<'P'
+import re,sys; s=open(sys.argv[1]).read(); seen=[]
+for t in re.findall(r'Chip \{ label: [^;]*; on: root\.tab === "(\w+)"; onClicked', s):
+    if t not in seen: seen.append(t)
+print(" ".join(seen))
+P
+)
+check "localai tabs found in the panel" "[ \$(echo $tabs_ai | wc -w) -eq 7 ]"
+check "localai: asks for the suggestions of the open tab and refreshes on change" "grep -q '\"suggest\", \"--view\", tab' $AP && grep -q 'if (opened) loadSuggestions()' $AP"
+check "localai: a chip sends its question to the agent"   "grep -q 'onClicked: root.ask(modelData.ask)' $AP"
+check "localai: Apply/Discard, deletions apart, one-click insight" "grep -q 'askApply(modelData.id)' $AP && grep -q 'ask-discard' $AP && grep -q 'insight-apply' $AP && grep -q 'Apply all (not deletions)' $AP"
+check "localai: the panel drops old answers (15 min) and has the model picker" "grep -q 'askAt' $AP && grep -q 'pickAiModel' $AP"
+for v in $tabs_ai; do
+  check "localai/$v" "$AI suggest --view $v | J \"len(d['suggestions']) in range(3,7) and all(s['label'] and s['ask'].endswith(('?','.')) for s in d['suggestions'])\" | grep -qx True"
+done
+check "localai: --all lists every tab"                      "$AI suggest | J \"sorted(d['all'])==sorted('$tabs_ai'.split())\" | grep -qx True"
+check "localai: no suggestion deletes, uploads or asks for a secret" "! $AI suggest | grep -Eiq '\"(label|ask)\":\"[^\"]*(borra|elimina|desinstala|delete|remove|contrase|password|token)'"
+n=0; okc=0
+for v in $tabs_ai; do
+  for i in $(seq 0 5); do
+    q=$($AI suggest --view $v | J "d['suggestions'][$i]['ask'] if len(d['suggestions'])>$i else ''")
+    [ -z "$q" ] && continue
+    n=$((n+1))
+    r=$($AI ask "$q" --view "$v" 2>&1)
+    if echo "$r" | J "d['ok'] and d['reply'] and not d.get('applied') and not d.get('proposals')" | grep -qx True \
+       && grep -qF -- "$q" "$PI_LOG"/in.* 2>/dev/null; then okc=$((okc+1)); fi
+  done
+done
+check "localai: all suggestions answered, nothing proposed or changed" "[ $okc -eq $n ] && [ $n -ge 25 ]"
+check "localai: the open tab and the model codes reached the model" "grep -q 'PESTAÑA ABIERTA EN EL PANEL: hf' $PI_LOG/in.* && grep -q 'LOCAL AI (backend' $PI_LOG/in.*"
+check "localai: insights are readable JSON"                 "$AI insights | J \"d['ok'] and isinstance(d['insights'],list) and len(d['insights'])>=1\" | grep -qx True"
+check "localai: an unknown insight cannot be applied"       "! $AI insight-apply nada >/dev/null 2>&1"
+check "localai: an apply with nothing pending fails cleanly" "! $AI ask-apply a1 >/dev/null 2>&1"
+check "localai: bad model name is refused"                  "! $AI model 'no-existe-xyz' >/dev/null 2>&1"
+check "localai: processes start only from env.go (allowlist)" "[ \$(grep -Rn 'exec.Command' $ROOT/go/internal/aiagent --include=*.go --exclude=*_test.go | grep -v '/env.go' | wc -l) -eq 0 ]"
+check "localai: nothing in the agent runs sudo, pkexec, kill or a shell" "! grep -RnE '\"(sudo|pkexec|doas|su|sh|bash|kill|pkill)\"' $ROOT/go/internal/aiagent --include=*.go --exclude=*_test.go"
+check "localai: the only systemd-run is the download unit"   "[ \$(grep -Rn 'systemd-run' $ROOT/go/internal/aiagent --include=*.go --exclude=*_test.go | grep -v '^.*//' | wc -l) -le 2 ]"
+check "localai: the agent never changed the real models config (isolated HOME)" "[ ! -e $HOME/.config/omarchy-llm/config.json ]"
 
 echo; echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ]

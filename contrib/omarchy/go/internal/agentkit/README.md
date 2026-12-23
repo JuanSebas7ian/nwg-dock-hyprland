@@ -73,3 +73,23 @@ explains what it sees and proposes changes to the guard's own **settings**, whic
 - Budgets: questions per day (shared), 60 lookups, 20 changes; proposals expire after 15 minutes; audit in `actions.jsonl`.
 - Skill: `~/.agents/kb/Skills/memoria-vram-guardian/`. Tests: `internal/memagent` (+ `agents/smoke.sh`, 21 Memory checks).
 
+## Local AI (`internal/aiagent`, CLI `omarchy-ai`)
+
+The agent of the Local AI widget (llama.cpp router, Ollama, Hugging Face). `omarchy-llm` does the work; the agent explains what is
+installed, what fits the 12 GB GPU and proposes changes. Everything that changes something is a **click-only** proposal,
+validated again against the live state when clicked.
+
+- **Read-only commands from a closed list** (`Allowed`): `omarchy-llm status|config|hf-search|hf-files|ollama-search` (query and repo shapes
+  checked) and the list of running download units. **Changes** (`AllowedAct`) are a closed set of verbs with strict argument patterns:
+  `load`, `unload`, `set defaultModel|idleSeconds|maxLoaded|autoTune`, `set --model <id> ctx`, `backend`, `restart`, `hf-rm`, `ollama-rm`,
+  `pull-hf`, `pull-ollama`. No ports, hosts, extra flags, `run`, `stop`, `sync`, no shell or sudo.
+- **Rules in code**: idle 60-7200 s (never «never»), maxLoaded 1-2, ctx ≤ the model's native context, no load of a model that would run on
+  the CPU, restart only with settings pending. Models are referred to by code (M1…), search results by R1…/O1… **from the same
+  question** (or a repo/tag the user typed verbatim).
+- **Downloads**: one quantization of a repository from the agent's own search, re-checked against the real file list at click time; ≤ 30 GB,
+  must keep 10 GB free, one at a time, 3 a day; run as a transient `omarchy-llm-pull-*` user unit.
+- **Deleting** only when the user's own words ask for it; never the default model, the model that runs the agent, or a loaded one;
+  «Apply all» never includes a deletion.
+- Insights (router down, pending restart with a one-click restart, default model missing, low disk, models that do not fit, downloads) are
+  computed by code. Skill: `~/.agents/kb/Skills/modelos-locales-llm/`. Tests: `internal/aiagent` + 24 Local AI checks in `agents/smoke.sh`.
+
