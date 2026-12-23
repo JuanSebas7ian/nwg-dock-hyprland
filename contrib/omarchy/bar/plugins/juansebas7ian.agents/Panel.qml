@@ -2347,6 +2347,7 @@ Panel {
             urgent: root.urgent
             fontFamily: root.fontFamily
             onReleaseFocus: root.focusKeys()
+            onChanged: root.refreshNow()
           }
 
           Loader {

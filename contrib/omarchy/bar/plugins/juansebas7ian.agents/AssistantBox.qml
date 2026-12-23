@@ -5,6 +5,7 @@ import Quickshell
 import Quickshell.Io
 import qs.Commons
 import qs.Ui
+import "ui"
 
 // The assistant inside the Agents panel: ask in plain words about limits, pace and usage, plus a few notices computed by
 // code. Everything goes through `omarchy-agentsai` (it reads the same usage records the panel shows). The only things it
@@ -17,6 +18,7 @@ Column {
   property string fontFamily: Style.font.family
   property string view: "overview"
   signal releaseFocus()
+  signal changed()
   spacing: Style.space(8)
 
   readonly property string ctl: Quickshell.env("HOME") + "/.local/bin/omarchy-agentsai"
@@ -24,6 +26,56 @@ Column {
   property string message: ""
   property bool messageBad: false
   readonly property var insights: ui && ui.insights ? ui.insights : []
+
+  // ---- what the section tabs read (same shape the old companion panel had)
+  property string error: ""
+  property string busy: ""
+  readonly property var providers: ui && ui.providers ? ui.providers : []
+  readonly property string defaultAgent: ui ? (ui.default || "") : ""
+  readonly property real worst: {
+    var m = 0
+    for (var i = 0; i < providers.length; i++) {
+      var p = providers[i]
+      if (p.noQuota || !p.ready) continue
+      for (var j = 0; j < p.limits.length; j++) m = Math.max(m, p.limits[j].percent)
+    }
+    return m
+  }
+  readonly property int warnings: { var n = 0; for (var i = 0; i < insights.length; i++) if (insights[i].level !== "info") n++; return n }
+  readonly property var tabFiles: ({ overview: "OverviewTab", limits: "LimitsTab", usage: "UsageTab", setup: "SetupTab" })
+  readonly property var tabs: [
+    { id: "overview", label: "Overview", badge: warnings > 0 ? String(warnings) : "", hot: worst >= 0.95 },
+    { id: "limits", label: "Limits", badge: "", hot: false },
+    { id: "usage", label: "Usage", badge: "", hot: false },
+    { id: "setup", label: "Setup", badge: defaultAgent === "" ? "!" : "", hot: false }
+  ]
+  function pct(f) { return Math.round(f * 100) + "%" }
+  function tokens(n) {
+    n = n || 0
+    return n >= 1e9 ? (n / 1e9).toFixed(1) + "G" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(n)
+  }
+  function resetIn(resetsAt) {
+    var t = Date.parse(resetsAt || "")
+    if (isNaN(t)) return ""
+    var ms = t - Date.now()
+    if (ms <= 0) return "now"
+    var h = ms / 3600000
+    return h >= 48 ? Math.floor(h / 24) + "d" : h >= 1 ? Math.floor(h) + "h" : Math.max(1, Math.floor(ms / 60000)) + "m"
+  }
+  function setDefault(agent) {
+    if (actionProc.running) return
+    busy = agent
+    message = ""
+    actionProc.command = [ctl, "set-default", agent]
+    actionProc.running = true
+  }
+  function loadBody() {
+    if (!tabFiles[view]) return
+    body.setSource(Qt.resolvedUrl("tabs/" + tabFiles[view] + ".qml"), { ag: box })
+  }
+  Binding { target: Theme; property: "foreground"; value: box.foreground }
+  Binding { target: Theme; property: "urgent"; value: box.urgent }
+  Binding { target: Theme; property: "fontFamily"; value: box.fontFamily }
 
   property string askReply: ""
   property var askProps: []
@@ -76,8 +128,11 @@ Column {
   function afterChange() {
     poll.running = false
     load()
+    changed()
   }
 
+  onViewChanged: { loadBody(); if (opened) load() }
+  Component.onCompleted: loadBody()
   onOpenedChanged: {
     if (opened) {
       load()
@@ -107,6 +162,21 @@ Column {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: { try { var d = JSON.parse(text); if (d.ok !== false) box.ui = d } catch (e) {} }
+    }
+  }
+  Process {
+    id: actionProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        box.busy = ""
+        try {
+          var r = JSON.parse(text)
+          box.messageBad = !r.ok
+          box.message = r.ok ? ("Done: " + (r.applied || r.note || "ok")) : (r.error || "Could not do that")
+        } catch (e) { box.messageBad = true; box.message = "Could not do that" }
+        box.afterChange()
+      }
     }
   }
   Process {
@@ -205,6 +275,17 @@ Column {
       fontFamily: box.fontFamily
       onClicked: { box.ask(askField.text); askField.text = "" }
     }
+  }
+  TabBar {
+    tabs: box.tabs
+    current: box.view
+    onPicked: function(id) { box.view = id }
+  }
+  Notice {
+    visible: box.message !== ""
+    width: parent.width
+    text: box.message
+    level: box.messageBad ? "crit" : "info"
   }
   Flow {
     visible: box.suggestions.length > 0 && !box.asking
@@ -325,12 +406,12 @@ Column {
     spacing: Style.space(4)
     Repeater {
       model: box.insights
-      RowLayout {
+      Column {
         required property var modelData
         width: parent.width
-        spacing: Style.space(6)
+        spacing: Style.space(3)
         Text {
-          Layout.fillWidth: true
+          width: parent.width
           textFormat: Text.PlainText
           text: (modelData.level === "warn" || modelData.level === "crit" ? "⚠ " : "• ") + modelData.title
           color: modelData.level === "warn" || modelData.level === "crit" ? box.urgent : box.foreground
@@ -347,5 +428,9 @@ Column {
         }
       }
     }
+  }
+  Loader {
+    id: body
+    width: parent.width
   }
 }
