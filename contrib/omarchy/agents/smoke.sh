@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end smoke test of the widget agents (Cloud, Spotify, Hardware, Memory guard and Local AI): the real binaries, built from this checkout, run against
+# End-to-end smoke test of the widget agents (Cloud, Spotify, Hardware, Memory guard, Local AI and Agents): the real binaries, built from this checkout, run against
 # an ISOLATED HOME/state/config with a stand-in for Pi (the model). It never touches your real state, clouds or Spotify.
 #   agents/smoke.sh          offline checks
 #   agents/smoke.sh --live   also validates the installed plugins and opens every Cloud/Spotify tab without QML errors
@@ -16,8 +16,8 @@ check() { if eval "$2"; then ok "$1"; else bad "$1  [$2]"; fi; }
 cleanup() { [ -n "${SMOKE_KEEP:-}" ] && echo "kept: $T" || rm -rf "$T"; }
 trap cleanup EXIT
 
-( cd go && go build -o "$T/omarchy-cloud" ./cmd/omarchy-cloud && go build -o "$T/omarchy-spotify" ./cmd/omarchy-spotify && go build -o "$T/omarchy-hw" ./cmd/omarchy-hw && go build -o "$T/omarchy-mem" ./cmd/omarchy-mem && go build -o "$T/omarchy-ai" ./cmd/omarchy-ai ) || { echo "build failed"; exit 1; }
-CL="$T/omarchy-cloud"; SPT="$T/omarchy-spotify"; HW="$T/omarchy-hw"; MEM="$T/omarchy-mem"; AI="$T/omarchy-ai"
+( cd go && go build -o "$T/omarchy-cloud" ./cmd/omarchy-cloud && go build -o "$T/omarchy-spotify" ./cmd/omarchy-spotify && go build -o "$T/omarchy-hw" ./cmd/omarchy-hw && go build -o "$T/omarchy-mem" ./cmd/omarchy-mem && go build -o "$T/omarchy-ai" ./cmd/omarchy-ai && go build -o "$T/omarchy-agentsai" ./cmd/omarchy-agentsai ) || { echo "build failed"; exit 1; }
+CL="$T/omarchy-cloud"; SPT="$T/omarchy-spotify"; HW="$T/omarchy-hw"; MEM="$T/omarchy-mem"; AI="$T/omarchy-ai"; AG="$T/omarchy-agentsai"
 REAL_HOME=$HOME; REAL_RUNTIME=${XDG_RUNTIME_DIR:-}; REAL_CFG=${XDG_CONFIG_HOME:-}
 export HOME="$T/home" XDG_CONFIG_HOME="$T/home/.config" XDG_STATE_HOME="$T/home/.local/state" XDG_CACHE_HOME="$T/home/.cache" XDG_RUNTIME_DIR="$T/run"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
@@ -264,6 +264,92 @@ check "localai: processes start only from env.go (allowlist)" "[ \$(grep -Rn 'ex
 check "localai: nothing in the agent runs sudo, pkexec, kill or a shell" "! grep -RnE '\"(sudo|pkexec|doas|su|sh|bash|kill|pkill)\"' $ROOT/go/internal/aiagent --include=*.go --exclude=*_test.go"
 check "localai: the only systemd-run is the download unit"   "[ \$(grep -Rn 'systemd-run' $ROOT/go/internal/aiagent --include=*.go --exclude=*_test.go | grep -v '^.*//' | wc -l) -le 2 ]"
 check "localai: the agent never changed the real models config (isolated HOME)" "[ ! -e $HOME/.config/omarchy-llm/config.json ]"
+
+echo "== Agents: the assistant explains limits and usage; the default agent only changes from a click (isolated state)"
+GP="$PANELS/juansebas7ian.agents/Panel.qml"
+check "agents: the panel has the four tabs and their files" "grep -q 'tabOrder: \[\"overview\", \"limits\", \"usage\", \"setup\"\]' $GP && for t in Overview Limits Usage Setup; do [ -f $PANELS/juansebas7ian.agents/tabs/\${t}Tab.qml ] || exit 1; done"
+check "agents: asks for the suggestions of the open tab and refreshes on change" "grep -q '\"suggest\", \"--view\", tab' $GP && grep -q 'if (opened) loadSuggestions()' $GP"
+check "agents: a chip sends its question to the agent"      "grep -q 'onClicked: root.ask(modelData.ask)' $GP"
+check "agents: Apply/Discard, one-click insight, default and refresh clicks" "grep -q 'askApply(modelData.id)' $GP && grep -q 'ask-discard' $GP && grep -q 'insight-apply' $GP && grep -q 'set-default' $GP && grep -q '\"refresh\"' $GP"
+check "agents: drops old answers (15 min) and has the model picker" "grep -q 'askAt' $GP && grep -q 'pickModel' $GP"
+check "agents: Omarchy's own Agents panel is left alone (this is a companion)" "[ ! -e $PANELS/juansebas7ian.agents/Main.qml ] && grep -qi 'companion' $PANELS/juansebas7ian.agents/manifest.json"
+for v in overview limits usage setup; do
+  check "agents/$v" "$AG suggest --view $v | J \"len(d['suggestions']) in range(3,7) and all(s['label'] and s['ask'].endswith(('?','.')) for s in d['suggestions'])\" | grep -qx True"
+done
+check "agents: --all lists every tab"                       "$AG suggest | J \"sorted(d['all'])==['limits','overview','setup','usage']\" | grep -qx True"
+check "agents: no suggestion deletes, uploads or asks for a secret" "! $AG suggest | grep -Eiq '\"(label|ask)\":\"[^\"]*(borra|elimina|desinstala|delete|remove|contrase|password|token)'"
+
+# the records Omarchy's collectors write, and stand-ins for the two Omarchy commands the agent may run
+USAGE="$XDG_STATE_HOME/omarchy/agents/usage"; mkdir -p "$USAGE" "$T/bin"
+python3 - "$USAGE" <<'P'
+import json,sys,datetime
+d=sys.argv[1]; now=datetime.datetime.now(datetime.timezone.utc)
+def w(i,**k):
+    r={"id":i,"name":i.capitalize(),"ready":True,"limits":[],"totalPrompts":10,"totalSessions":2,"activeDays":3,"updatedAt":now.isoformat(),"modelUsage":{}}
+    r.update(k); json.dump(r,open(d+"/"+i+".json","w"))
+reset=lambda h:(now+datetime.timedelta(hours=h)).isoformat()
+w("claude",totalPrompts=100,limits=[{"label":"Session (5-hour)","percent":0.2,"resetsAt":reset(3)},{"label":"Weekly (7-day)","percent":0.5,"resetsAt":reset(72)}])
+w("codex",totalPrompts=50,limits=[{"label":"Weekly (7-day)","percent":0.3,"resetsAt":reset(100)}])
+w("pi",totalPrompts=20,authHelpText="Local models have no quota",limits=[{"label":"Prompt of every request","percent":0.97}])
+w("grok",ready=False,usageStatusText="Waiting for auth",authHelpText="Run grok login")
+P
+cat > "$T/bin/omarchy-default-agent" <<D
+#!/bin/sh
+case "\$1:\$2" in
+  --installed:claude|--installed:codex|--installed:pi) exit 0 ;;
+  --installed:*) exit 1 ;;
+  --select:*) mkdir -p "$XDG_CONFIG_HOME/omarchy/defaults"; echo "\$2" > "$XDG_CONFIG_HOME/omarchy/defaults/agent"; echo "\$2" >> "$T/select.log"; exit 0 ;;
+esac
+exit 2
+D
+cat > "$T/bin/omarchy-agent-usage-update" <<D
+#!/bin/sh
+echo run >> "$T/update.log"
+D
+chmod +x "$T/bin/omarchy-default-agent" "$T/bin/omarchy-agent-usage-update"
+export PATH="$T/bin:$PATH"
+DEF="$XDG_CONFIG_HOME/omarchy/defaults/agent"
+
+check "agents: ui reads the records and the code's own observations" "$AG ui | J \"d['ok'] and len(d['providers'])==4 and d['default']=='' and any(i['key']=='no-default' and i['action']['name']=='claude' for i in d['insights'])\" | grep -qx True"
+check "agents: local agents are marked as having no quota"  "$AG ui | J \"[p for p in d['providers'] if p['id']=='pi'][0]['noQuota']\" | grep -qx True"
+check "agents: a local agent's full meter is not a limit warning" "! $AG ui | J \"[i['key'] for i in d['insights']]\" | grep -q 'limit-pi'"
+check "agents: who may be the default is computed by the code" "$AG ui | J \"{p['id']:p['canDefault'] for p in d['providers']}==dict(claude=True,codex=True,pi=True,grok=False)\" | grep -qx True"
+n=0; okc=0
+for v in overview limits usage setup; do
+  for i in 0 1 2 3 4 5; do
+    q=$($AG suggest --view $v | J "d['suggestions'][$i]['ask'] if len(d['suggestions'])>$i else ''")
+    [ -z "$q" ] && continue
+    n=$((n+1))
+    r=$($AG ask "$q" --view "$v" 2>&1)
+    if echo "$r" | J "d['ok'] and d['reply'] and not d.get('applied') and not d.get('proposals')" | grep -qx True \
+       && grep -qF -- "$q" "$PI_LOG"/in.* 2>/dev/null; then okc=$((okc+1)); fi
+  done
+done
+check "agents: all suggestions answered through the agent, nothing proposed or changed" "[ $okc -eq $n ] && [ $n -ge 15 ]"
+check "agents: the records and the open tab reached the model" "grep -q 'PESTAÑA ABIERTA EN EL PANEL: setup' $PI_LOG/in.* && grep -q 'A1 Claude' $PI_LOG/in.* && grep -q 'Weekly (7-day) 50%' $PI_LOG/in.*"
+check "agents: asking never touched the default agent nor refreshed" "[ ! -e $DEF ] && [ ! -e $T/select.log ] && [ ! -e $T/update.log ]"
+
+# a model that proposes the default agent: it waits for a click
+cat > "$T/pi-default" <<P
+#!/bin/sh
+cat > /dev/null
+echo '{"reply":"propongo Codex","actions":[{"type":"default","ref":"A2"},{"type":"default","ref":"A4"},{"type":"login","ref":"A1"}]}'
+P
+chmod +x "$T/pi-default"
+r=$(OMARCHY_PI_BIN="$T/pi-default" $AG ask "pon codex como predeterminado" --view setup)
+check "agents: a proposal is only a proposal (Grok, not ready, and a login are dropped)" "echo '$r' | J \"len(d['proposals'])==1 and d['proposals'][0]['action']['name']=='codex' and len(d['dropped'])==2\" | grep -qx True && [ ! -e $DEF ]"
+check "agents: the click applies it through omarchy-default-agent" "$AG ask-apply a1 | J \"d['ok'] and len(d['applied'])==1\" | grep -qx True && [ \"\$(cat $DEF)\" = codex ]"
+check "agents: an applied proposal cannot be applied twice" "! $AG ask-apply a1 >/dev/null 2>&1"
+check "agents: the Setup click validates (not ready, unknown, injection, already default)" "! $AG set-default grok >/dev/null 2>&1 && ! $AG set-default nope >/dev/null 2>&1 && ! $AG set-default 'claude; touch $T/pwned' >/dev/null 2>&1 && ! $AG set-default codex >/dev/null 2>&1 && [ ! -e $T/pwned ] && [ \"\$(cat $DEF)\" = codex ]"
+check "agents: an agent that is not installed is never selected (it would open an installer)" "echo '{\"id\":\"agy\",\"name\":\"Gemini\",\"ready\":true,\"limits\":[]}' > $USAGE/agy.json && ! $AG set-default agy >/dev/null 2>&1 && ! grep -q agy $T/select.log"
+check "agents: set-default changes it from a click"         "$AG set-default claude | J \"d['ok']\" | grep -qx True && [ \"\$(cat $DEF)\" = claude ]"
+check "agents: an unknown insight cannot be applied"        "! $AG insight-apply nada >/dev/null 2>&1"
+check "agents: the refresh runs the updater once and is spaced" "$AG refresh | J \"d['ok']\" | grep -qx True && ! $AG refresh >/dev/null 2>&1 && [ \$(wc -l < $T/update.log) -eq 1 ]"
+check "agents: bad model name is refused"                   "! $AG model 'no-existe-xyz' >/dev/null 2>&1"
+check "agents: processes start only from env.go (allowlist)" "[ \$(grep -Rn 'exec.Command' $ROOT/go/internal/agentsagent --include=*.go --exclude=*_test.go | grep -v '/env.go' | wc -l) -eq 0 ]"
+check "agents: nothing runs sudo, pkexec, kill, systemctl or a shell" "! grep -RnE '\"(sudo|pkexec|doas|su|sh|bash|kill|pkill|systemctl|systemd-run)\"' $ROOT/go/internal/agentsagent --include=*.go --exclude=*_test.go"
+check "agents: the only two commands it can start are Omarchy's own" "[ \$(grep -Rhn '\"omarchy-[a-z-]*\"' $ROOT/go/internal/agentsagent/env.go | grep -o 'omarchy-[a-z-]*' | sort -u | wc -l) -eq 2 ]"
+check "agents: nothing touched the real default agent (isolated HOME)" "[ -e $DEF ] && [ \"$DEF\" != \"$REAL_HOME/.config/omarchy/defaults/agent\" ]"
 
 echo; echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ]

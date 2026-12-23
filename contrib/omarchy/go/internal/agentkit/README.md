@@ -105,3 +105,26 @@ validated again against the live state when clicked.
   has a `renderD*` node) and sends Chrome's graphics to it through `~/.config/chrome-flags.conf` (`--render-node-override=`), keeping other lines
   and a dated backup. It never restarts Chrome; it applies at its next start.
 
+
+## Agents (`internal/agentsagent`, CLI `omarchy-agentsai`, plugin `juansebas7ian.agents`)
+
+A **companion** of Omarchy's own Agents panel (which is left untouched, so its upstream improvements keep arriving): it reads
+the same usage records (`~/.local/state/omarchy/agents/usage/*.json`, written by `omarchy-agent-usage-*`) and adds an
+assistant. Tabs: Overview (what the code notices + fullest meter per subscription), Limits (every meter with its reset),
+Usage (today, biggest models, history; tokens include the cache), Setup (default agent).
+
+- The assistant explains limits, **pace** (used vs. elapsed time of the window), usage, and which agent to use now. Local
+  agents (`local`, `pi`, `opencode`) have no quota: their meters are resources and never raise a limit warning.
+- **Only two things can change, both closed lists:** `omarchy-default-agent --select <agent>` (a click; the agent must be
+  ready, with room < 95 %, not already the default, and **installed**: `--installed` is checked first because `--select`
+  would otherwise open an installer terminal) and `omarchy-agent-usage-update` (re-reads the records: runs on its own, at
+  most every 2 min and 12 times a day). Read-only: `omarchy-default-agent --installed <agent>`.
+- It never signs in, switches or removes accounts, installs or edits anything (`omarchy agent account …` stays manual).
+  Records of agents never set up nor used are summarised in one line for the model (`Dormant`).
+- Insights are computed by code (`rules.go`): full/near-full meters, pace ahead, sign-in needed (only if used before), stale
+  limits, no default agent, default agent full (with a safe alternative), data older than 3 h. Proposals reference `A1…`
+  codes; forged `pending.json` entries are rejected because every click revalidates against the live records.
+- Skill: `~/.agents/kb/Skills/agentes-uso-limites/` (its `agent-brief` block goes into the prompt).
+- Tests: `go test ./internal/agentsagent` (closed lists with injection cases, parsing of hostile/oversized files, pace,
+  every insight and boundary, `CheckDefault`, ask/refresh rounds, hold phrases, forged pending, budgets) + 58 mutations,
+  and `agents/smoke.sh` (the real binary against an isolated HOME with stand-ins for Pi and the two Omarchy commands).
