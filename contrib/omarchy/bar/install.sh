@@ -26,7 +26,6 @@ RCLONE_REMOTE=${RCLONE_REMOTE:-rclone:}
 WIDGETS=(
   "juansebas7ian.spotify:omarchy.tray"
   "juansebas7ian.cloud:juansebas7ian.spotify"
-  "juansebas7ian.agents:omarchy.agents"
   "juansebas7ian.ollama:omarchy.agents"
   "juansebas7ian.hardware:juansebas7ian.ollama"
   "juansebas7ian.memguard:juansebas7ian.hardware"
@@ -35,8 +34,8 @@ WIDGETS=(
   "juansebas7ian.game:juansebas7ian.memguard"
 )
 # Clones de widgets de Omarchy: al activarse ocupan el lugar del original con sus mismos ajustes
-# (omarchy plugin disable <clon> devuelve el original). juansebas7ian.clock = reloj + Google Calendar.
-CLONES=(juansebas7ian.clock)
+# (omarchy plugin disable <clon> devuelve el original). juansebas7ian.clock = reloj + Google Calendar; juansebas7ian.agents = panel de Agents + asistente.
+CLONES=(juansebas7ian.clock juansebas7ian.agents)
 # Widgets que Nube y Hardware reemplazaron (2026-10-07): se quitan al instalar, con respaldo.
 RETIRED=(
   juansebas7ian.gdrive juansebas7ian.icloud juansebas7ian.gphotos

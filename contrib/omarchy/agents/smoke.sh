@@ -266,13 +266,14 @@ check "localai: the only systemd-run is the download unit"   "[ \$(grep -Rn 'sys
 check "localai: the agent never changed the real models config (isolated HOME)" "[ ! -e $HOME/.config/omarchy-llm/config.json ]"
 
 echo "== Agents: the assistant explains limits and usage; the default agent only changes from a click (isolated state)"
-GP="$PANELS/juansebas7ian.agents/Panel.qml"
-check "agents: the panel has the four tabs and their files" "grep -q 'tabOrder: \[\"overview\", \"limits\", \"usage\", \"setup\"\]' $GP && for t in Overview Limits Usage Setup; do [ -f $PANELS/juansebas7ian.agents/tabs/\${t}Tab.qml ] || exit 1; done"
-check "agents: asks for the suggestions of the open tab and refreshes on change" "grep -q '\"suggest\", \"--view\", tab' $GP && grep -q 'if (opened) loadSuggestions()' $GP"
-check "agents: a chip sends its question to the agent"      "grep -q 'onClicked: root.ask(modelData.ask)' $GP"
-check "agents: Apply/Discard, one-click insight, default and refresh clicks" "grep -q 'askApply(modelData.id)' $GP && grep -q 'ask-discard' $GP && grep -q 'insight-apply' $GP && grep -q 'set-default' $GP && grep -q '\"refresh\"' $GP"
+GP="$PANELS/juansebas7ian.agents/AssistantBox.qml"; GD="$PANELS/juansebas7ian.agents"
+check "agents: the panel is a clone of Omarchy's and carries the assistant" "grep -q '\"clonedFrom\": \"omarchy.agents\"' $GD/manifest.json && [ -f $GD/Main.qml ] && grep -q 'AssistantBox {' $GD/Panel.qml"
+check "agents: the clone has no relative imports that would break outside Omarchy's folder" "! grep -rn 'import \"\.\./' $GD --include=*.qml"
+check "agents: asks for the suggestions and refreshes them when it opens" "grep -q '\"suggest\", \"--view\", view' $GP && grep -q 'onOpenedChanged' $GP"
+check "agents: a chip sends its question to the agent"      "grep -q 'onClicked: box.ask(modelData.ask)' $GP"
+check "agents: Apply/Discard and the one-click insight"     "grep -q 'askApply(modelData.id)' $GP && grep -q 'ask-discard' $GP && grep -q 'insight-apply' $GP"
 check "agents: drops old answers (15 min) and has the model picker" "grep -q 'askAt' $GP && grep -q 'pickModel' $GP"
-check "agents: Omarchy's own Agents panel is left alone (this is a companion)" "[ ! -e $PANELS/juansebas7ian.agents/Main.qml ] && grep -qi 'companion' $PANELS/juansebas7ian.agents/manifest.json"
+check "agents: the assistant only talks to omarchy-agentsai" "! grep -nE 'Process|execDetached' $GP | grep -v 'omarchy-agentsai\|box.ctl\|Process {' | grep -q ."
 for v in overview limits usage setup; do
   check "agents/$v" "$AG suggest --view $v | J \"len(d['suggestions']) in range(3,7) and all(s['label'] and s['ask'].endswith(('?','.')) for s in d['suggestions'])\" | grep -qx True"
 done

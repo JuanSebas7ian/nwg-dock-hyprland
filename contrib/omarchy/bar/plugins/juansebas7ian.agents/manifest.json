@@ -1,18 +1,150 @@
 {
   "schemaVersion": 1,
   "id": "juansebas7ian.agents",
-  "name": "Agents assistant",
+  "name": "Agents",
   "version": "1.0.0",
-  "author": "juansebas7ian",
+  "author": "Omarchy",
   "license": "MIT",
-  "description": "Companion of Omarchy's Agents panel: reads the same usage records and adds an assistant (local model) that explains limits, pace and usage, recommends which agent to use, and can set the default agent or refresh the data, always with a click. Omarchy's own panel is left untouched.",
-  "kinds": ["bar-widget"],
-  "entryPoints": { "barWidget": "Panel.qml" },
+  "description": "Omarchy Agents panel (usage, limits, pace) plus an assistant that explains limits and usage with the local model, and can set the default agent after a click.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "activation": "on-demand",
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
   "barWidget": {
-    "displayName": "Agents assistant",
-    "description": "Left = panel · right = refresh the usage data. Shows the fullest quota when it is at 80% or more.",
+    "displayName": "Agents",
+    "description": "One bar icon and one panel: rate-limit meters with pace, today, the last week, and the all-time model breakdown for every subscription.",
     "category": "AI",
+    "aliases": [
+      "agents",
+      "model-usage"
+    ],
     "allowMultiple": false,
-    "defaultSection": "right"
+    "defaults": {
+      "providers": {
+        "claude": {
+          "enabled": true
+        },
+        "codex": {
+          "enabled": true
+        },
+        "grok": {
+          "enabled": true
+        },
+        "kimi": {
+          "enabled": true
+        },
+        "cursor": {
+          "enabled": true
+        },
+        "grokbot": {
+          "enabled": true
+        },
+        "copilot": {
+          "enabled": true
+        },
+        "muse": {
+          "enabled": true
+        },
+        "agy": {
+          "enabled": true
+        },
+        "kimchi": {
+          "enabled": true
+        },
+        "hermes": {
+          "enabled": true
+        },
+        "devin": {
+          "enabled": true
+        },
+        "vibe": {
+          "enabled": true
+        },
+        "qwen": {
+          "enabled": true
+        },
+        "opencode": {
+          "enabled": true
+        },
+        "zai": {
+          "enabled": true
+        },
+        "ollama": {
+          "enabled": true
+        },
+        "minimax": {
+          "enabled": true
+        },
+        "openrouter": {
+          "enabled": true
+        },
+        "deepseek": {
+          "enabled": true
+        },
+        "fireworks": {
+          "enabled": true
+        },
+        "synthetic": {
+          "enabled": true
+        },
+        "local": {
+          "enabled": true
+        }
+      },
+      "refreshIntervalSec": 900,
+      "syncMode": "Off",
+      "syncDir": "",
+      "syncFileName": "",
+      "syncDeviceId": ""
+    },
+    "schema": [
+      {
+        "key": "refreshIntervalSec",
+        "type": "integer",
+        "label": "Refresh interval (seconds)",
+        "min": 30,
+        "max": 3600,
+        "step": 30,
+        "defaultValue": 900
+      },
+      {
+        "key": "syncMode",
+        "type": "enum",
+        "label": "Synced aggregation",
+        "options": [
+          "Off",
+          "On"
+        ],
+        "defaultValue": "Off",
+        "description": "When On, write this machine's local usage snapshot and merge snapshots from other machines."
+      },
+      {
+        "key": "syncDir",
+        "type": "path",
+        "label": "Sync folder",
+        "defaultValue": "",
+        "description": "A folder synced by Syncthing, Dropbox, rsync, etc."
+      },
+      {
+        "key": "syncFileName",
+        "type": "string",
+        "label": "Snapshot file name",
+        "defaultValue": "",
+        "description": "Optional. Defaults to <hostname>.json. Use a different file name on each machine, such as laptop.json or desktop.json."
+      },
+      {
+        "key": "syncDeviceId",
+        "type": "string",
+        "label": "Device id",
+        "defaultValue": "",
+        "description": "Optional stable device name used inside synced aggregate snapshots."
+      }
+    ]
+  },
+  "omarchy": {
+    "clonedFrom": "omarchy.agents"
   }
 }

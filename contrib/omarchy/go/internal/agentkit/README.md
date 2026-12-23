@@ -108,10 +108,10 @@ validated again against the live state when clicked.
 
 ## Agents (`internal/agentsagent`, CLI `omarchy-agentsai`, plugin `juansebas7ian.agents`)
 
-A **companion** of Omarchy's own Agents panel (which is left untouched, so its upstream improvements keep arriving): it reads
+The plugin is a **clone** of Omarchy's own Agents panel (one bar icon; `omarchy plugin disable juansebas7ian.agents` brings the
+original back; upstream panel improvements don't arrive on their own) with the assistant added under its header. It reads
 the same usage records (`~/.local/state/omarchy/agents/usage/*.json`, written by `omarchy-agent-usage-*`) and adds an
-assistant. Tabs: Overview (what the code notices + fullest meter per subscription), Limits (every meter with its reset),
-Usage (today, biggest models, history; tokens include the cache), Setup (default agent).
+assistant (`AssistantBox.qml`).
 
 - The assistant explains limits, **pace** (used vs. elapsed time of the window), usage, and which agent to use now. Local
   agents (`local`, `pi`, `opencode`) have no quota: their meters are resources and never raise a limit warning.
