@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -107,8 +108,54 @@ func main() {
 	case "ask-clear":
 		newAgent().Clear()
 		out(M{"ok": true})
+	case "watch":
+		// the periodic look (timer): no model, changes nothing, closes nothing
+		var n memagent.Notifier
+		if a[1] == "--notify" {
+			n = memagent.RealNotify
+		}
+		out(M{"ok": true, "watch": newAgent().Watch(n, "/sys/class/drm", chromeFlagsPath())})
+	case "igpu":
+		igpu(a[1])
 	default:
-		fmt.Fprintln(os.Stderr, "usage: omarchy-mem suggest|insights|insight-apply|ask|ask-state|ask-apply|ask-discard|ask-clear|models|model")
+		fmt.Fprintln(os.Stderr, "usage: omarchy-mem suggest|insights|insight-apply|watch|igpu|ask|ask-state|ask-apply|ask-discard|ask-clear|models|model")
 		os.Exit(2)
+	}
+}
+
+func chromeFlagsPath() string {
+	d := os.Getenv("XDG_CONFIG_HOME")
+	if d == "" {
+		d = filepath.Join(os.Getenv("HOME"), ".config")
+	}
+	return filepath.Join(d, "chrome-flags.conf")
+}
+
+// igpu: status | enable | disable. Enabling sends Chrome's graphics to the integrated GPU (the one that drives no
+// monitor) at its next start, so the discrete GPU's VRAM is left to the models. It only edits Chrome's flags file.
+func igpu(sub string) {
+	gs := memagent.DetectGPUs("/sys/class/drm")
+	spare, ok := memagent.SpareIGPU(gs)
+	file := chromeFlagsPath()
+	switch sub {
+	case "", "status":
+		out(M{"ok": true, "gpus": gs, "spare": ok, "render": spare.Render, "chrome": memagent.ChromeIGPU(file) != "", "flags": file})
+	case "enable":
+		if !ok {
+			fail("no spare integrated GPU: the discrete card is the only one, or the integrated one drives a monitor", 1)
+		}
+		ch, err := memagent.SetChromeIGPU(file, spare.Render, time.Now())
+		if err != nil {
+			fail(err.Error(), 1)
+		}
+		out(M{"ok": true, "changed": ch, "render": spare.Render, "note": "applies the next time Chrome starts"})
+	case "disable":
+		ch, err := memagent.SetChromeIGPU(file, "", time.Now())
+		if err != nil {
+			fail(err.Error(), 1)
+		}
+		out(M{"ok": true, "changed": ch, "note": "applies the next time Chrome starts"})
+	default:
+		fail("usage: omarchy-mem igpu status|enable|disable", 2)
 	}
 }

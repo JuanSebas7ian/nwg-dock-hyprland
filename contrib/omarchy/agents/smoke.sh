@@ -216,6 +216,13 @@ check "memguard: bad model name is refused"                 "! $MEM model 'no-ex
 check "memguard: processes start only from env.go (allowlist)" "[ \$(grep -Rn 'exec.Command' $ROOT/go/internal/memagent --include=*.go --exclude=*_test.go | grep -v '/env.go' | wc -l) -eq 0 ]"
 check "memguard: nothing in the agent runs sudo, pkexec, kill or a shell" "! grep -RnE '\"(sudo|pkexec|doas|su|sh|bash|kill|pkill|systemctl)\"' $ROOT/go/internal/memagent --include=*.go --exclude=*_test.go"
 check "memguard: the guard's settings were never touched (no user config)" "[ ! -e $HOME/.config/omarchy-memguard/config.json ]"
+check "memguard: the periodic look is read-only JSON and never notifies in a dry run" "$MEM watch | J \"d['ok'] and 'notified' in d['watch']\" | grep -qx True"
+check "memguard: the periodic look has a timer unit in the repo or installed" "[ -e $REAL_HOME/.config/systemd/user/omarchy-mem-watch.timer ] || [ -e $ROOT/bar/systemd/omarchy-mem-watch.timer ]"
+check "memguard: integrated GPU status is readable" "$MEM igpu status | J \"d['ok'] and isinstance(d['gpus'],list)\" | grep -qx True"
+check "memguard: igpu enable/disable only edits Chrome's flags file (isolated HOME) and keeps other lines" "printf '%s\n' '--keep-me' > $XDG_CONFIG_HOME/chrome-flags.conf; if $MEM igpu status | J \"d['spare']\" | grep -qx True; then $MEM igpu enable >/dev/null && grep -q 'render-node-override=/dev/dri/renderD' $XDG_CONFIG_HOME/chrome-flags.conf && $MEM igpu disable >/dev/null && ! grep -q render-node $XDG_CONFIG_HOME/chrome-flags.conf && grep -qx -- '--keep-me' $XDG_CONFIG_HOME/chrome-flags.conf; else ! $MEM igpu enable >/dev/null 2>&1; fi"
+check "memguard: igpu refuses an unknown subcommand" "! $MEM igpu nada >/dev/null 2>&1"
+check "localai: loading a model checks live RAM/VRAM first (CheckMemory is called from CheckLoad)" "grep -q 'return s.CheckMemory(m)' $ROOT/go/internal/aiagent/rules.go"
+check "localai: the memory reading is /proc only (no process)" "! grep -n 'exec\\.' $ROOT/go/internal/aiagent/mem.go"
 
 echo "== Local AI: the agent explains the models and proposes (read-only here)"
 AP="$PANELS/juansebas7ian.ollama/Panel.qml"

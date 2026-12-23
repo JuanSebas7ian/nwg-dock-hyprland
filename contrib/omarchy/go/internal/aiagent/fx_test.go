@@ -15,6 +15,7 @@ var t0 = time.Date(2026, 12, 22, 22, 30, 0, 0, time.Local)
 const GiB = int64(1 << 30)
 
 type fx struct {
+	mem     Mem
 	t       *testing.T
 	ag      *Agent
 	now     time.Time
@@ -51,7 +52,7 @@ func baseStatus() map[string]any {
 }
 
 func newFx(t *testing.T, replies ...string) *fx {
-	x := &fx{t: t, now: t0, status: baseStatus(), replies: replies, files: map[string]any{}}
+	x := &fx{t: t, mem: Mem{OK: true, Avail: 20 * GiB, SwapTotal: 30 * GiB, SwapUsed: 2 * GiB}, now: t0, status: baseStatus(), replies: replies, files: map[string]any{}}
 	x.files["acme/Coder-7B-GGUF"] = map[string]any{"ok": true, "files": []any{
 		map[string]any{"quant": "Q4_K_M", "size": float64(5 * GiB), "fit": "gpu", "files": []any{"a.gguf"}},
 		map[string]any{"quant": "Q8_0", "size": float64(8 * GiB), "fit": "gpu", "mmproj": "mm.gguf"},
@@ -64,6 +65,7 @@ func newFx(t *testing.T, replies ...string) *fx {
 	x.ag = &Agent{Dir: t.TempDir(), Cfg: agentkit.WidgetCfg{MaxAsksPerDay: 200}, Model: agentkit.Model{Name: "gemma4-12b"}}
 	x.ag.Env = Env{
 		Now: func() time.Time { return x.now },
+		Mem: func() Mem { return x.mem },
 		Run: func(_ time.Duration, name string, args ...string) (string, int) {
 			if err := Allowed(name, args); err != nil {
 				x.ran = append(x.ran, "REFUSED "+name+" "+strings.Join(args, " "))

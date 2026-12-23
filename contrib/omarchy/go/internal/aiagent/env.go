@@ -21,6 +21,8 @@ type Env struct {
 	// Act runs one change through omarchy-llm (see AllowedAct); only called from a click.
 	Act func(args ...string) (string, int)
 	Now func() time.Time
+	// Mem reads the memory state (nil = unknown, the memory check is skipped).
+	Mem func() Mem
 }
 
 var errNotAllowed = errors.New("command not allowed")
@@ -172,4 +174,4 @@ func SafeAct(args ...string) (string, int) {
 	return string(out), 0
 }
 
-func RealEnv() Env { return Env{Run: SafeRun, Act: SafeAct, Now: time.Now} }
+func RealEnv() Env { return Env{Run: SafeRun, Act: SafeAct, Now: time.Now, Mem: ReadMem} }

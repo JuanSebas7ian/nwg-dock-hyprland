@@ -121,3 +121,12 @@ func SafeEdit(op, key, value string) (string, int) {
 func RealEnv() Env { return Env{Run: SafeRun, Edit: SafeEdit, Now: time.Now} }
 
 var _ = os.Getenv
+
+// RealNotify uses notify-send.
+func RealNotify(level, title, body string) {
+	u := "normal"
+	if level == "warn" {
+		u = "critical"
+	}
+	_ = exec.Command("notify-send", "-a", "Omarchy memory", "-u", u, "-i", "dialog-warning", title, body).Run()
+}

@@ -1,0 +1,11 @@
+[Unit]
+Description=Memory look: apps that hold the memory under pressure, guard state, spare integrated GPU (omarchy-mem watch)
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+# No model, changes nothing and closes nothing: it only notifies (each notice repeats after 6 h to 7 days).
+ExecStart=%h/.local/bin/omarchy-mem watch --notify
+Nice=10
+MemoryMax=200M
+TimeoutStartSec=60

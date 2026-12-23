@@ -104,7 +104,7 @@ func (s Snapshot) CheckLoad(id string) error {
 	case m.Fit == "cpu":
 		return fmt.Errorf("%s is too big for this GPU (it would run on the CPU, far too slow)", id)
 	}
-	return nil
+	return s.CheckMemory(m)
 }
 
 func (s Snapshot) CheckUnload(id string) error {

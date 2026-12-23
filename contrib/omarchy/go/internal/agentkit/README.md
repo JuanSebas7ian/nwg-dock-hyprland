@@ -93,3 +93,15 @@ validated again against the live state when clicked.
 - Insights (router down, pending restart with a one-click restart, default model missing, low disk, models that do not fit, downloads) are
   computed by code. Skill: `~/.agents/kb/Skills/modelos-locales-llm/`. Tests: `internal/aiagent` + 24 Local AI checks in `agents/smoke.sh`.
 
+## Memory: check before loading, periodic look, spare integrated GPU
+
+- **Local AI refuses a load that would saturate the machine** (`aiagent/mem.go`, `CheckMemory`, called from `CheckLoad` so it runs when the
+  proposal is made and again at click time): reads `/proc/meminfo` and `/proc/pressure/memory` (no process). Refuses when the system already waits for
+  memory (≥ 5 % full, 10 s), swap is ≥ 70 % full, the VRAM that can be freed (free + the loaded model) is short of weights + KV + 1 GB, or the
+  RAM a partial model spills into would leave < 3 GB available (< 1.5 GB for a model that sits on the GPU).
+- **`omarchy-mem watch [--notify]`** (timer `omarchy-mem-watch`, every 30 min): no model, changes nothing, closes nothing. Notifies about the guard down/off (24 h),
+  memory pressure naming the heaviest *closable* apps (6 h) and the integrated-GPU hint (7 days). A dry run (no `--notify`) never consumes a notice.
+- **`omarchy-mem igpu status|enable|disable`**: detects a spare integrated GPU (drives no monitor while an NVIDIA card does, ≤ 2 GB dedicated memory,
+  has a `renderD*` node) and sends Chrome's graphics to it through `~/.config/chrome-flags.conf` (`--render-node-override=`), keeping other lines
+  and a dated backup. It never restarts Chrome; it applies at its next start.
+

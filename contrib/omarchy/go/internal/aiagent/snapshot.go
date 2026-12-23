@@ -69,6 +69,7 @@ type Snapshot struct {
 	} `json:"config"`
 	Downloads []string `json:"-"`
 	Self      string   `json:"-"` // the model that runs this agent
+	Mem       Mem      `json:"-"`
 }
 
 // Take reads the live state.
@@ -87,6 +88,9 @@ func (e Env) Take() (Snapshot, error) {
 				s.Downloads = append(s.Downloads, f[0])
 			}
 		}
+	}
+	if e.Mem != nil {
+		s.Mem = e.Mem()
 	}
 	return s, nil
 }
@@ -132,6 +136,9 @@ func (s Snapshot) Text() string {
 	fmt.Fprintf(&b, "LOCAL AI (backend por defecto de los agentes: %s)\n", clean(s.Backend, 10))
 	if s.Self != "" {
 		fmt.Fprintf(&b, "El modelo que te está ejecutando a ti: %s (no se puede borrar desde aquí).\n", clean(s.Self, 60))
+	}
+	if s.Mem.OK {
+		fmt.Fprintf(&b, "Memoria: RAM disponible %s, swap en uso %s de %s, espera por memoria %.0f%%. Cargar un modelo se rechaza si dejaría la RAM o la VRAM sin margen.\n", gb(s.Mem.Avail), gb(s.Mem.SwapUsed), gb(s.Mem.SwapTotal), s.Mem.PSIFull)
 	}
 	fmt.Fprintf(&b, "GPU %s: %s en uso de %s (%s libres). Disco de los modelos: %s libres.\n", clean(s.GPU.Name, 40), gb(s.GPU.Used), gb(s.GPU.Total), gb(s.GPU.Free), gb(s.Disk))
 	fmt.Fprintf(&b, "Servidor llama.cpp: %s%s. Modelo por defecto de los agentes: %s. Ollama: %s%s. Decider (router): %s.\n",
