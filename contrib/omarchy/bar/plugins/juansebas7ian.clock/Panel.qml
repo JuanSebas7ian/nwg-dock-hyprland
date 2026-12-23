@@ -432,6 +432,17 @@ Panel {
             }
           }
           Notice { visible: root.message !== "" && root.screen !== "month"; text: root.message; level: root.messageIsError ? "crit" : "info" }
+          // the assistant: questions about the agenda; it proposes new events and you press Apply
+          AskBox {
+            width: parent.width
+            opened: root.opened
+            view: root.screen
+            foreground: root.contentForeground
+            urgent: root.bar ? root.bar.urgent : Color.urgent
+            fontFamily: root.contentFontFamily
+            onReleaseFocus: keyCatcher.forceActiveFocus()
+            onChanged: root.loadEvents(0)
+          }
           Loader {
             visible: root.screen !== "month"
             active: root.screen !== "month"

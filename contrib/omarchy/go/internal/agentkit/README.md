@@ -166,3 +166,18 @@ space, what is safe to free and AirPlay.
   backups, new photos waiting, Drive behind the local backup, low space (< 10 %), copies that do not match (crit), heavy
   WhatsApp, automatic backup off.
 - Skill: `~/.agents/kb/Skills/iphone-respaldos-fotos/`. Tests: `go test ./internal/iphoneagent` + mutations + `agents/smoke.sh`.
+
+## Calendar (`internal/calagent`, CLI `omarchy-calai`, in the `juansebas7ian.clock` panel)
+
+Assistant above the calendar of the clock panel (month, agenda, new event, event). It reads the cached Google Calendar
+(no network) and explains the agenda, finds free time (computed by code, 09:00–18:00, gaps of 30 min or more) and spots clashes.
+
+- Two proposals only, both by click and revalidated against the live calendar: `add_event` (one event, editable calendar,
+  one day, 5 min–12 h, not in the past, ≤ 365 days ahead, no guests, no description/place/link, no duplicates; a clash is
+  noted in the label but not blocked) and `sync`. Daily budgets: 12 events, 12 refreshes; at most 2 events per answer.
+- **No delete, move, edit, invite, share or sign-in exists.** The form it sends has no attendees or description fields.
+- The model sees titles and times (cleaned, fenced as `<datos>`) and calendar codes `C1…`: never descriptions, places,
+  links, guests, account or calendar names.
+- Insights by code: not connected, never/over an hour since the last sync (one-click refresh), clashes, next event within
+  the hour, heavy day (6+ timed events or more than 8 h), no writable calendar.
+- Skill: `~/.agents/kb/Skills/calendario-agenda/`. Tests: `go test ./internal/calagent` + mutations + `agents/smoke.sh`.

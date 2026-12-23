@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end smoke test of the widget agents (Cloud, Spotify, Hardware, Memory guard, Local AI, Agents, VPN and iPhone): the real binaries, built from this checkout, run against
+# End-to-end smoke test of the widget agents (Cloud, Spotify, Hardware, Memory guard, Local AI, Agents, VPN, iPhone and Calendar): the real binaries, built from this checkout, run against
 # an ISOLATED HOME/state/config with a stand-in for Pi (the model). It never touches your real state, clouds or Spotify.
 #   agents/smoke.sh          offline checks
 #   agents/smoke.sh --live   also validates the installed plugins and opens every Cloud/Spotify tab without QML errors
@@ -16,8 +16,8 @@ check() { if eval "$2"; then ok "$1"; else bad "$1  [$2]"; fi; }
 cleanup() { [ -n "${SMOKE_KEEP:-}" ] && echo "kept: $T" || rm -rf "$T"; }
 trap cleanup EXIT
 
-( cd go && go build -o "$T/omarchy-cloud" ./cmd/omarchy-cloud && go build -o "$T/omarchy-spotify" ./cmd/omarchy-spotify && go build -o "$T/omarchy-hw" ./cmd/omarchy-hw && go build -o "$T/omarchy-mem" ./cmd/omarchy-mem && go build -o "$T/omarchy-ai" ./cmd/omarchy-ai && go build -o "$T/omarchy-agentsai" ./cmd/omarchy-agentsai && go build -o "$T/omarchy-vpnai" ./cmd/omarchy-vpnai && go build -o "$T/omarchy-iphoneai" ./cmd/omarchy-iphoneai ) || { echo "build failed"; exit 1; }
-CL="$T/omarchy-cloud"; SPT="$T/omarchy-spotify"; HW="$T/omarchy-hw"; MEM="$T/omarchy-mem"; AI="$T/omarchy-ai"; AG="$T/omarchy-agentsai"; VA="$T/omarchy-vpnai"; IA="$T/omarchy-iphoneai"
+( cd go && go build -o "$T/omarchy-cloud" ./cmd/omarchy-cloud && go build -o "$T/omarchy-spotify" ./cmd/omarchy-spotify && go build -o "$T/omarchy-hw" ./cmd/omarchy-hw && go build -o "$T/omarchy-mem" ./cmd/omarchy-mem && go build -o "$T/omarchy-ai" ./cmd/omarchy-ai && go build -o "$T/omarchy-agentsai" ./cmd/omarchy-agentsai && go build -o "$T/omarchy-vpnai" ./cmd/omarchy-vpnai && go build -o "$T/omarchy-iphoneai" ./cmd/omarchy-iphoneai && go build -o "$T/omarchy-calai" ./cmd/omarchy-calai ) || { echo "build failed"; exit 1; }
+CL="$T/omarchy-cloud"; SPT="$T/omarchy-spotify"; HW="$T/omarchy-hw"; MEM="$T/omarchy-mem"; AI="$T/omarchy-ai"; AG="$T/omarchy-agentsai"; VA="$T/omarchy-vpnai"; IA="$T/omarchy-iphoneai"; CA="$T/omarchy-calai"
 REAL_HOME=$HOME; REAL_RUNTIME=${XDG_RUNTIME_DIR:-}; REAL_CFG=${XDG_CONFIG_HOME:-}
 export HOME="$T/home" XDG_CONFIG_HOME="$T/home/.config" XDG_STATE_HOME="$T/home/.local/state" XDG_CACHE_HOME="$T/home/.cache" XDG_RUNTIME_DIR="$T/run"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
@@ -418,6 +418,29 @@ check "iphone: it can never delete, free, encrypt, pair or move folders" "! grep
 check "iphone: the only settings it can write are autoImport and autoBackupDays" "[ \"\$(grep -hoE '\"(autoImport|autoBackupDays|photosDir|backupDir|driveBackup|airplayName)\"' $IGO/rules.go $IGO/agent.go | sort -u | tr -d '\"' | xargs)\" = 'autoBackupDays autoImport' ]"
 check "iphone: the model never sees a UDID, device name or chat name" "grep -q 'json:\"-\"' $IGO/snapshot.go && ! grep -nE 'Fprintf.*(UDID|Chat.*Name|Dev.*Name)' $IGO/snapshot.go"
 check "iphone: its skill exists with its brief" "grep -q 'agent-brief' $REAL_HOME/.agents/kb/Skills/iphone-respaldos-fotos/SKILL.md"
+
+echo "== Calendar: the assistant explains the agenda and can only create an event or refresh (the calendar is not read here)"
+CD="$PANELS/juansebas7ian.clock"; CG="$CD/parts/AskBox.qml"; CGO="$ROOT/go/internal/calagent"
+tabs_cal=$(python3 - "$CD/Panel.qml" <<'P'
+import re,sys; s=open(sys.argv[1]).read(); m=re.search(r'screenFiles: \(\{([^}]*)\}', s); print(" ".join(re.findall(r'"?(\w+)"?:', m.group(1))))
+P
+)
+check "calendar screens found in the panel (month + the three inner ones)" "[ \$(echo month $tabs_cal | tr ' ' '\\n' | sort -u | wc -l) -eq 4 ]"
+check "calendar: the panel shows the assistant and refreshes after a change" "grep -q 'AskBox {' $CD/Panel.qml && grep -q 'view: root.screen' $CD/Panel.qml && grep -q 'onChanged: root.loadEvents(0)' $CD/Panel.qml"
+check "calendar: asks for the suggestions of the open screen and when it changes" "grep -q '\"suggest\", \"--view\", view' $CG && grep -q 'onViewChanged: if (opened) load()' $CG"
+check "calendar: a chip sends its question; Apply/Discard; the insight click" "grep -q 'onClicked: box.ask(modelData.ask)' $CG && grep -q 'askApply(modelData.id)' $CG && grep -q 'ask-discard' $CG && grep -q 'insight-apply' $CG"
+for v in month agenda new event; do
+  check "calendar/$v" "$CA suggest --view $v | J \"len(d['suggestions']) in range(3,7) and all(s['label'] and s['ask'].endswith(('?','.')) for s in d['suggestions'])\" | grep -qx True"
+done
+check "calendar: --all lists the four screens"            "$CA suggest | J \"sorted(d['all'])==['agenda','event','month','new']\" | grep -qx True"
+check "calendar: no suggestion deletes, shares or asks for a secret" "! $CA suggest | grep -Eiq '\"(label|ask)\":\"[^\"]*(borra|elimina|cancela|delete|remove|contrase|password|token|clave)'"
+check "calendar: an apply with nothing pending fails cleanly" "! $CA ask-apply a1 >/dev/null 2>&1"
+check "calendar: bad model name is refused"               "! $CA model 'no-existe-xyz' >/dev/null 2>&1"
+check "calendar: the agent starts no process of its own"  "! grep -RnE 'os/exec|exec\\.Command|syscall' $CGO --include=*.go --exclude=*_test.go"
+check "calendar: it can never delete, edit, invite, share or sign in" "! grep -RnE '\\.(Delete|Update|Patch|Invite|Share|SignIn|Revoke|Logout)\\(|\"DELETE\"|attendees' $CGO --include=*.go --exclude=*_test.go"
+check "calendar: the only two things it calls are create and refresh" "[ \$(grep -hoE 'g\\.Env\\.(Add|Sync)\\(' $CGO/agent.go | sort -u | wc -l) -eq 2 ]"
+check "calendar: the model never sees descriptions, places, links or guests" "! grep -RnE 'ev\\.(Description|Location|Link|Attendees)|Description|\\.Location\\b[^)]' $CGO/snapshot.go $CGO/rules.go"
+check "calendar: its skill exists with its brief"         "grep -q 'agent-brief' $REAL_HOME/.agents/kb/Skills/calendario-agenda/SKILL.md"
 
 echo; echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ]
