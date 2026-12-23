@@ -18,6 +18,7 @@ trap cleanup EXIT
 
 ( cd go && go build -o "$T/omarchy-cloud" ./cmd/omarchy-cloud && go build -o "$T/omarchy-spotify" ./cmd/omarchy-spotify ) || { echo "build failed"; exit 1; }
 CL="$T/omarchy-cloud"; SPT="$T/omarchy-spotify"
+REAL_HOME=$HOME; REAL_RUNTIME=${XDG_RUNTIME_DIR:-}; REAL_CFG=${XDG_CONFIG_HOME:-}
 export HOME="$T/home" XDG_CONFIG_HOME="$T/home/.config" XDG_STATE_HOME="$T/home/.local/state" XDG_CACHE_HOME="$T/home/.cache" XDG_RUNTIME_DIR="$T/run"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
 # the stand-in for Pi: records what it was asked and answers with a harmless JSON
@@ -106,6 +107,8 @@ check "nothing was written outside the isolated state" "! ls $HOME/.config/omarc
 
 if [ "${1:-}" = "--live" ]; then
   echo "== live panels (installed widgets)"
+  export HOME=$REAL_HOME XDG_RUNTIME_DIR=$REAL_RUNTIME; if [ -n "$REAL_CFG" ]; then export XDG_CONFIG_HOME=$REAL_CFG; else unset XDG_CONFIG_HOME; fi
+  unset XDG_STATE_HOME XDG_CACHE_HOME OMARCHY_PI_BIN
   for w in cloud spotify; do
     check "$w plugin validates" "omarchy plugin validate $PANELS/juansebas7ian.$w >/dev/null 2>&1"
   done
