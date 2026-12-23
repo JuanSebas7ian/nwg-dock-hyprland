@@ -131,30 +131,45 @@ func chromeFlagsPath() string {
 	return filepath.Join(d, "chrome-flags.conf")
 }
 
-// igpu: status | enable | disable. Enabling sends Chrome's graphics to the integrated GPU (the one that drives no
-// monitor) at its next start, so the discrete GPU's VRAM is left to the models. It only edits Chrome's flags file.
+// flagsFiles are the option files the browser and the Electron launchers read at start (Chrome, Claude Desktop, any other
+// Electron wrapper through the generic file). Only these are ever edited.
+func flagsFiles() []string {
+	d := filepath.Dir(chromeFlagsPath())
+	return []string{chromeFlagsPath(), filepath.Join(d, "claude-desktop-flags.conf"), filepath.Join(d, "electron-flags.conf")}
+}
+
+// igpu: status | enable | disable. Enabling sends the graphics of Chrome and of Electron apps to the integrated GPU (the one
+// that drives no monitor) at their next start, so the discrete GPU's VRAM is left to the models and the games.
 func igpu(sub string) {
 	gs := memagent.DetectGPUs("/sys/class/drm")
 	spare, ok := memagent.SpareIGPU(gs)
-	file := chromeFlagsPath()
+	files := flagsFiles()
 	switch sub {
 	case "", "status":
-		out(M{"ok": true, "gpus": gs, "spare": ok, "render": spare.Render, "chrome": memagent.ChromeIGPU(file) != "", "flags": file})
-	case "enable":
-		if !ok {
-			fail("no spare integrated GPU: the discrete card is the only one, or the integrated one drives a monitor", 1)
+		on := map[string]bool{}
+		for _, f := range files {
+			on[filepath.Base(f)] = memagent.ChromeIGPU(f) != ""
 		}
-		ch, err := memagent.SetChromeIGPU(file, spare.Render, time.Now())
-		if err != nil {
-			fail(err.Error(), 1)
+		out(M{"ok": true, "gpus": gs, "spare": ok, "render": spare.Render, "chrome": on["chrome-flags.conf"], "apps": on})
+	case "enable", "disable":
+		render := ""
+		if sub == "enable" {
+			if !ok {
+				fail("no spare integrated GPU: the discrete card is the only one, or the integrated one drives a monitor", 1)
+			}
+			render = spare.Render
 		}
-		out(M{"ok": true, "changed": ch, "render": spare.Render, "note": "applies the next time Chrome starts"})
-	case "disable":
-		ch, err := memagent.SetChromeIGPU(file, "", time.Now())
-		if err != nil {
-			fail(err.Error(), 1)
+		changed := []string{}
+		for _, f := range files {
+			ch, err := memagent.SetChromeIGPU(f, render, time.Now())
+			if err != nil {
+				fail(err.Error(), 1)
+			}
+			if ch {
+				changed = append(changed, filepath.Base(f))
+			}
 		}
-		out(M{"ok": true, "changed": ch, "note": "applies the next time Chrome starts"})
+		out(M{"ok": true, "changed": changed, "render": render, "note": "applies the next time each app starts"})
 	default:
 		fail("usage: omarchy-mem igpu status|enable|disable", 2)
 	}
