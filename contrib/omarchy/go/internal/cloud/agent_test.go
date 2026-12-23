@@ -25,6 +25,11 @@ type fx struct {
 	refresh []string
 	keep    []string
 	units   []string
+	status  M
+	signins []string
+	notes   []string
+	dropbox int
+	down    map[string]bool // providers that do not answer
 }
 
 func newFx(t *testing.T, script ...string) *fx {
@@ -39,7 +44,13 @@ func newFx(t *testing.T, script ...string) *fx {
 		_ = os.MkdirAll(d, 0o755)
 		return Root{ID: id, Label: label, Mount: d, Unit: unit}
 	}
-	x := &fx{t: t, script: script, now: time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)}
+	x := &fx{t: t, script: script, now: time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC), down: map[string]bool{}}
+	x.status = M{
+		"gdrive":  M{"mounted": true, "service": "active", "needsAuth": false, "quota": M{"used": 280e9, "total": 5497e9, "free": 5129e9}, "queue": []M{}, "cache": M{}},
+		"icloud":  M{"configured": true, "mounted": true, "service": "active", "auth": M{"daysLeft": 2}, "authError": "", "photos": M{"mounted": false}, "queue": []M{}, "cache": M{}},
+		"gphotos": M{"running": false, "paused": false, "pendingTotal": 4, "error": ""},
+		"dropbox": M{"installed": true, "authenticated": true, "running": true, "statusText": "Up to date", "quotaKnown": true, "usedBytes": 955, "quotaBytes": 2e9},
+	}
 	x.ag = &Agent{
 		Roots: []Root{
 			mk("drive", "Google Drive", "rclone-gdrive.service", "Trabajo/contrato arriendo 2026.pdf", "Trabajo/notas.txt", "Fotos/playa.jpg"),
@@ -47,17 +58,24 @@ func newFx(t *testing.T, script ...string) *fx {
 			mk("dropbox", "Dropbox", "", "reparar-windows/1-reparar-disco.bat"),
 		},
 		Dir: t.TempDir(), Cfg: agentkit.Config{}.Widget("cloud"),
-		Now: func() time.Time { return x.now },
-		Status: func() M {
-			return M{
-				"gdrive":  M{"mounted": true, "needsAuth": false, "quota": M{"used": 280e9, "total": 5497e9, "free": 5129e9}, "queue": []M{}, "cache": M{}},
-				"icloud":  M{"configured": true, "mounted": true, "auth": M{"daysLeft": 2}, "authError": "", "photos": M{"mounted": false}, "queue": []M{}, "cache": M{}},
-				"gphotos": M{"running": false, "paused": false, "pendingTotal": 4, "error": ""},
-				"dropbox": M{"installed": true, "statusText": "Up to date", "quotaKnown": true, "usedBytes": 955, "quotaBytes": 2e9},
+		Now:    func() time.Time { return x.now },
+		Status: func() M { return x.status },
+		Dial: func(addr string) bool {
+			for id, a := range providerHosts {
+				if a == addr && x.down[id] {
+					return false
+				}
 			}
+			return true
 		},
-		Refresh: func(root string) error { x.refresh = append(x.refresh, root); return nil },
-		Keep:    func(root, rel string) error { x.keep = append(x.keep, root+":"+rel); return nil },
+		Facts:        func() (bool, []string, []secretFile) { return true, []string{"rclone:", "icloud:"}, nil },
+		Probe:        func() (bool, bool, string) { return true, false, "" },
+		Reconnect:    func(id string) error { x.signins = append(x.signins, id); return nil },
+		StartDropbox: func() error { x.dropbox++; return nil },
+		Notify:       func(level, title, body string) { x.notes = append(x.notes, level+"|"+title+"|"+body) },
+		FixWait:      func() *time.Duration { d := time.Duration(0); return &d }(),
+		Refresh:      func(root string) error { x.refresh = append(x.refresh, root); return nil },
+		Keep:         func(root, rel string) error { x.keep = append(x.keep, root+":"+rel); return nil },
 		Unit: func(action, unit string) M {
 			x.units = append(x.units, action+" "+unit)
 			return M{"ok": true}
@@ -167,9 +185,9 @@ func TestInventedCodesAndPathsAreDropped(t *testing.T) {
 	}
 }
 
-func TestThereIsNoWayToDeleteMoveUploadOrSignIn(t *testing.T) {
+func TestThereIsNoWayToDeleteMoveOrUpload(t *testing.T) {
 	var acts []string
-	for _, ty := range []string{"delete", "rm", "move", "rename", "upload", "share", "reauth", "reconnect", "trash", "empty_trash", "exec", "shell"} {
+	for _, ty := range []string{"delete", "rm", "move", "rename", "upload", "share", "reauth", "login", "trash", "empty_trash", "exec", "shell"} {
 		acts = append(acts, fmt.Sprintf(`{"type":"%s","ref":"S1","query":"x"}`, ty))
 	}
 	x := newFx(t, `{"reply":"listo","actions":[`+strings.Join(acts, ",")+`]}`)
@@ -183,7 +201,7 @@ func TestThereIsNoWayToDeleteMoveUploadOrSignIn(t *testing.T) {
 	// every unknown word must be refused on its own, not only through the cap
 	rf := newRefs()
 	x.ag.context("drive:", rf) // so S1 and F1 exist: only the unknown word can be the reason
-	for _, ty := range []string{"delete", "rm", "move", "rename", "upload", "share", "reauth", "reconnect", "trash", "exec"} {
+	for _, ty := range []string{"delete", "rm", "move", "rename", "upload", "share", "reauth", "login", "trash", "exec"} {
 		if a, why := x.ag.resolve(rf, modelAction{Type: ty, Ref: "S1"}); why == "" || !strings.Contains(why, "unknown action") {
 			t.Logf("%+v", a)
 			t.Errorf("%s resolved", ty)

@@ -24,7 +24,7 @@ import (
 func newAgent() *cloud.Agent {
 	cfg := agentkit.Load()
 	return cloud.NewAgent(cfg.Widget("cloud"), cfg.Model, agentkit.StateDir("cloud"),
-		strings.TrimSpace(agentkit.Brief("nube-archivos")+"\n\n"+agentkit.Brief("nube-inventario-seguridad")),
+		strings.TrimSpace(agentkit.Brief("nube-archivos")+"\n\n"+agentkit.Brief("nube-inventario-seguridad")+"\n\n"+agentkit.Brief("nube-cuentas-diagnostico")),
 		func(ctx context.Context) agentkit.Choice { return agentkit.Pick(ctx, agentkit.Load(), "cloud") })
 }
 
@@ -33,6 +33,9 @@ func agentCmd(a []string) (int, bool) {
 	limit := 30 * time.Second
 	if a[0] == "inventory" {
 		limit = 90 * time.Second
+	}
+	if a[0] == "doctor" {
+		limit = 120 * time.Second
 	}
 	if a[0] == "ask" {
 		limit = 170 * time.Second // up to three rounds with a local model that may have to load first
@@ -52,6 +55,26 @@ func agentCmd(a []string) (int, bool) {
 		out(newAgent().Ask(ctx, a[1], view))
 	case "inventory":
 		out(newAgent().Inventory(a[1] == "--force"))
+	case "doctor":
+		// doctor [--deep] [--fix] [--notify]: are all clouds signed in and working? --fix only restarts a stopped
+		// service (never signs in), --notify tells the desktop once per problem.
+		var deep, fix, notify bool
+		for _, f := range a[1:] {
+			deep, fix, notify = deep || f == "--deep", fix || f == "--fix", notify || f == "--notify"
+		}
+		out(newAgent().Doctor(deep, fix, notify))
+	case "fix":
+		// fix <drive|icloud|gphotos|dropbox> <restart|reconnect>: what the panel buttons run. Each one is checked again
+		// against the current diagnosis before anything happens.
+		if a[1] == "" || a[2] == "" {
+			out(cloud.M{"ok": false, "error": "fix needs a service and restart|reconnect"})
+			return 2, true
+		}
+		if err := newAgent().ApplyFix(a[1], a[2]); err != nil {
+			out(cloud.M{"ok": false, "error": err.Error()})
+			return 1, true
+		}
+		out(cloud.M{"ok": true})
 	case "ask-state", "models":
 		out(newAgent().State(ctx))
 	case "model":

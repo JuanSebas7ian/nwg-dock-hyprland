@@ -1,0 +1,10 @@
+[Unit]
+Description=Cloud accounts: check that Drive, iCloud, Photos and Dropbox are signed in and working (omarchy-cloud doctor)
+After=graphical-session.target network-online.target
+
+[Service]
+Type=oneshot
+# --fix only starts a stopped mount again (2 tries per service per day); it never opens a sign-in.
+ExecStart=%h/.local/bin/omarchy-cloud doctor --fix --notify
+Nice=10
+MemoryMax=300M

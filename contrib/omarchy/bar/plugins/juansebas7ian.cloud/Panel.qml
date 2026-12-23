@@ -56,6 +56,9 @@ Panel {
   property string modelNote: ""
   property bool showModels: false
   property var inv: null
+  property var doc: null
+  property bool docLoading: false
+  property string docNote: ""
   property bool invLoading: false
   // What is open, so "esta carpeta" means something: <service>:<folder>
   readonly property string viewHint: tab === "icloud" ? "icloud:" + icDir : tab === "drive" ? "drive:" : tab === "dropbox" ? "dropbox:" : tab
@@ -146,6 +149,19 @@ Panel {
     modelName = r.model || ""
     modelPinned = r.pinned || ""
     modelNote = r.modelNote || ""
+  }
+  function checkAccounts(deep) {
+    if (docProc.running) return
+    docLoading = true
+    docNote = ""
+    docProc.command = [root.ctl, "doctor"].concat(deep ? ["--deep"] : [])
+    docProc.running = true
+  }
+  function runFix(id, type) {
+    if (fixProc.running) return
+    docNote = ""
+    fixProc.command = [root.ctl, "fix", id, type]
+    fixProc.running = true
   }
   function audit() {
     if (invProc.running || askProc.running) return
@@ -248,6 +264,28 @@ Panel {
           root.askDropped = r.dropped || []
           if ((r.applied || []).length > 0) { root.refresh(); if (root.tab === "icloud") root.icList() }
         } catch (e) { root.askNote = "The agent did not answer" }
+      }
+    }
+  }
+  Process {
+    id: docProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.docLoading = false
+        try { root.doc = JSON.parse(text) } catch (e) { root.docNote = "The check did not finish" }
+      }
+    }
+  }
+  Process {
+    id: fixProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var r = {}
+        try { r = JSON.parse(text) } catch (e) {}
+        root.docNote = r.ok ? "Done: opening it / starting it. Checking again…" : ("Not done: " + (r.error || "unknown error"))
+        root.checkAccounts(false)
       }
     }
   }
@@ -462,6 +500,66 @@ Panel {
           width: parent.width
           spacing: Style.space(4)
           Chip { label: root.invLoading ? "󰑐 Scanning… (up to 25 s)" : "󰒃 Inventory & security"; onClicked: root.audit() }
+          Chip { label: root.docLoading ? "󰑐 Checking…" : "󰌾 Accounts"; on: !!root.doc; onClicked: root.checkAccounts(false) }
+          Chip { visible: !!root.doc; label: "Deep check"; onClicked: root.checkAccounts(true) }
+        }
+        Column {
+          // the verdict is computed by code; the buttons run fixed commands that are checked again before acting
+          visible: !!root.doc
+          width: parent.width
+          spacing: Style.space(3)
+          Repeater {
+            model: root.doc ? root.doc.checks : []
+            Column {
+              required property var modelData
+              width: parent.width
+              spacing: Style.space(1)
+              Text {
+                width: parent.width
+                textFormat: Text.PlainText
+                text: (modelData.state === "ok" ? "✔ " : modelData.state === "off" ? "○ " : modelData.state === "warn" ? "⚠ " : "✖ ") + modelData.label + (modelData.state === "ok" ? "" : " — " + modelData.evidence)
+                color: modelData.state === "bad" ? root.urgent : modelData.state === "ok" ? root.dim : root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.WordWrap
+              }
+              Text {
+                visible: modelData.state !== "ok" && !!modelData.next && modelData.next.length > 0
+                width: parent.width
+                textFormat: Text.PlainText
+                text: modelData.next && modelData.next.length > 0 ? "→ " + modelData.next[0] : ""
+                color: root.dim
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.WordWrap
+              }
+              Chip {
+                visible: !!modelData.fix
+                label: modelData.fix ? (modelData.fix.type === "restart" ? "↻ " : "󰌾 ") + modelData.fix.label : ""
+                onClicked: root.runFix(modelData.id, modelData.fix.type)
+              }
+            }
+          }
+          Text {
+            visible: root.docNote !== ""
+            width: parent.width
+            textFormat: Text.PlainText
+            text: root.docNote
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+          Text {
+            visible: !!root.doc && !root.doc.online
+            width: parent.width
+            textFormat: Text.PlainText
+            text: "No provider answers: it is the connection (or the VPN), not your accounts"
+            color: root.urgent
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
         }
         Column {
           // findings come from code, not from the model: they are shown as they are
