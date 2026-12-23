@@ -164,7 +164,7 @@ done
 # --------------------------------------------------------------- backends en Go
 # contrib/omarchy/go: un módulo con un binario por widget. Se prueban antes de
 # instalar; si las pruebas fallan, se conserva el binario anterior.
-GO_TOOLS=(omarchy-game omarchy-iphone omarchy-spotify omarchy-llm omarchy-agent-usage-pi omarchy-drivers opencode-ollama-sync omarchy-agent-usage-opencode omarchy-agent-usage-antigravity omarchy-session bt-pair-keyboard omarchy-gcal gphotos-sync omarchy-vpn omarchy-cloud omarchy-hardwared omarchy-hw omarchy-mem omarchy-ai omarchy-agentsai)
+GO_TOOLS=(omarchy-game omarchy-iphone omarchy-spotify omarchy-llm omarchy-agent-usage-pi omarchy-drivers opencode-ollama-sync omarchy-agent-usage-opencode omarchy-agent-usage-antigravity omarchy-session bt-pair-keyboard omarchy-gcal gphotos-sync omarchy-vpn omarchy-cloud omarchy-hardwared omarchy-hw omarchy-mem omarchy-ai omarchy-agentsai omarchy-vpnai)
 GO_SRC=$(cd "$HERE/../go" && pwd)
 if command -v go >/dev/null; then
   say "Backends en Go (${GO_TOOLS[*]})"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end smoke test of the widget agents (Cloud, Spotify, Hardware, Memory guard, Local AI and Agents): the real binaries, built from this checkout, run against
+# End-to-end smoke test of the widget agents (Cloud, Spotify, Hardware, Memory guard, Local AI, Agents and VPN): the real binaries, built from this checkout, run against
 # an ISOLATED HOME/state/config with a stand-in for Pi (the model). It never touches your real state, clouds or Spotify.
 #   agents/smoke.sh          offline checks
 #   agents/smoke.sh --live   also validates the installed plugins and opens every Cloud/Spotify tab without QML errors
@@ -16,8 +16,8 @@ check() { if eval "$2"; then ok "$1"; else bad "$1  [$2]"; fi; }
 cleanup() { [ -n "${SMOKE_KEEP:-}" ] && echo "kept: $T" || rm -rf "$T"; }
 trap cleanup EXIT
 
-( cd go && go build -o "$T/omarchy-cloud" ./cmd/omarchy-cloud && go build -o "$T/omarchy-spotify" ./cmd/omarchy-spotify && go build -o "$T/omarchy-hw" ./cmd/omarchy-hw && go build -o "$T/omarchy-mem" ./cmd/omarchy-mem && go build -o "$T/omarchy-ai" ./cmd/omarchy-ai && go build -o "$T/omarchy-agentsai" ./cmd/omarchy-agentsai ) || { echo "build failed"; exit 1; }
-CL="$T/omarchy-cloud"; SPT="$T/omarchy-spotify"; HW="$T/omarchy-hw"; MEM="$T/omarchy-mem"; AI="$T/omarchy-ai"; AG="$T/omarchy-agentsai"
+( cd go && go build -o "$T/omarchy-cloud" ./cmd/omarchy-cloud && go build -o "$T/omarchy-spotify" ./cmd/omarchy-spotify && go build -o "$T/omarchy-hw" ./cmd/omarchy-hw && go build -o "$T/omarchy-mem" ./cmd/omarchy-mem && go build -o "$T/omarchy-ai" ./cmd/omarchy-ai && go build -o "$T/omarchy-agentsai" ./cmd/omarchy-agentsai && go build -o "$T/omarchy-vpnai" ./cmd/omarchy-vpnai ) || { echo "build failed"; exit 1; }
+CL="$T/omarchy-cloud"; SPT="$T/omarchy-spotify"; HW="$T/omarchy-hw"; MEM="$T/omarchy-mem"; AI="$T/omarchy-ai"; AG="$T/omarchy-agentsai"; VA="$T/omarchy-vpnai"
 REAL_HOME=$HOME; REAL_RUNTIME=${XDG_RUNTIME_DIR:-}; REAL_CFG=${XDG_CONFIG_HOME:-}
 export HOME="$T/home" XDG_CONFIG_HOME="$T/home/.config" XDG_STATE_HOME="$T/home/.local/state" XDG_CACHE_HOME="$T/home/.cache" XDG_RUNTIME_DIR="$T/run"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
@@ -351,6 +351,30 @@ check "agents: processes start only from env.go (allowlist)" "[ \$(grep -Rn 'exe
 check "agents: nothing runs sudo, pkexec, kill, systemctl or a shell" "! grep -RnE '\"(sudo|pkexec|doas|su|sh|bash|kill|pkill|systemctl|systemd-run)\"' $ROOT/go/internal/agentsagent --include=*.go --exclude=*_test.go"
 check "agents: the only two commands it can start are Omarchy's own" "[ \$(grep -Rhn '\"omarchy-[a-z-]*\"' $ROOT/go/internal/agentsagent/env.go | grep -o 'omarchy-[a-z-]*' | sort -u | wc -l) -eq 2 ]"
 check "agents: nothing touched the real default agent (isolated HOME)" "[ -e $DEF ] && [ \"$DEF\" != \"$REAL_HOME/.config/omarchy/defaults/agent\" ]"
+
+echo "== VPN: the assistant explains and only proposes connect / disconnect / leak test (no network here: the VPN state is not read)"
+VD="$PANELS/juansebas7ian.vpn"; VG="$VD/parts/AskBox.qml"; VGO="$ROOT/go/internal/vpnagent"
+tabs_vpn=$(python3 - "$VD/Panel.qml" <<'P'
+import re,sys; s=open(sys.argv[1]).read(); print(" ".join(re.findall(r'^\s+(\w+): \{ file: "\w+Screen"', s, re.M)))
+P
+)
+check "vpn screens found in the panel" "[ \$(echo $tabs_vpn | wc -w) -eq 4 ]"
+check "vpn: the panel shows the assistant on every screen and refreshes after a change" "grep -q 'AskBox {' $VD/Panel.qml && grep -q 'view: root.screen' $VD/Panel.qml && grep -q 'onChanged: { root.refresh(true)' $VD/Panel.qml"
+check "vpn: asks for the suggestions of the open screen and when it changes" "grep -q '\"suggest\", \"--view\", view' $VG && grep -q 'onViewChanged: if (opened) load()' $VG"
+check "vpn: a chip sends its question; Apply/Discard; the insight click" "grep -q 'onClicked: box.ask(modelData.ask)' $VG && grep -q 'askApply(modelData.id)' $VG && grep -q 'ask-discard' $VG && grep -q 'insight-apply' $VG"
+check "vpn: drops old answers (15 min) and has the model picker" "grep -q 'askAt' $VG && grep -q 'pickModel' $VG"
+for v in $tabs_vpn; do
+  check "vpn/$v" "$VA suggest --view $v | J \"len(d['suggestions']) in range(3,7) and all(s['label'] and s['ask'].endswith(('?','.')) for s in d['suggestions'])\" | grep -qx True"
+done
+check "vpn: --all lists every screen"                       "$VA suggest | J \"sorted(d['all'])==sorted('$tabs_vpn'.split())\" | grep -qx True"
+check "vpn: no suggestion deletes, shares or asks for a secret" "! $VA suggest | grep -Eiq '\"(label|ask)\":\"[^\"]*(borra|elimina|desinstala|delete|remove|contrase|password|token|clave)'"
+check "vpn: an apply with nothing pending fails cleanly"    "! $VA ask-apply a1 >/dev/null 2>&1"
+check "vpn: bad model name is refused"                      "! $VA model 'no-existe-xyz' >/dev/null 2>&1"
+check "vpn: the agent starts no process of its own"         "! grep -RnE 'os/exec|exec\\.Command|syscall' $VGO --include=*.go --exclude=*_test.go"
+check "vpn: it can never import, delete, forget, create keys or toggle" "! grep -RnE '\\.(Import|Delete|ForgetSurfshark|SurfsharkKeygen|Toggle|KeepConf)\\(|vpn\\.Delete' $VGO --include=*.go --exclude=*_test.go"
+check "vpn: the only things it calls on the VPN are the three changes" "[ \$(grep -hoE 'g\\.Env\\.(Connect|Down|Leaktest)\\(' $VGO/agent.go | sort -u | wc -l) -eq 3 ]"
+check "vpn: the model never sees an address, host or uuid" "grep -q 'No IP address, no key, no uuid or host' $VGO/snapshot.go && ! grep -nE 'IP\\.IP|\\.ID\\b' $VGO/snapshot.go | grep -i 'Fprintf'"
+check "vpn: its state folder is its own (isolated HOME here)" "[ ! -e $HOME/.local/state/omarchy-agents/vpn/actions.jsonl ]"
 
 echo; echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ]

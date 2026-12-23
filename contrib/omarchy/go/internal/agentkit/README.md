@@ -128,3 +128,21 @@ assistant (`AssistantBox.qml`).
 - Tests: `go test ./internal/agentsagent` (closed lists with injection cases, parsing of hostile/oversized files, pace,
   every insight and boundary, `CheckDefault`, ask/refresh rounds, hold phrases, forged pending, budgets) + 58 mutations,
   and `agents/smoke.sh` (the real binary against an isolated HOME with stand-ins for Pi and the two Omarchy commands).
+
+## VPN (`internal/vpnagent`, CLI `omarchy-vpnai`, in the `juansebas7ian.vpn` panel)
+
+Assistant under the header of every VPN screen (home, locations, details, accounts). It reads the live state through the
+`vpn` package (the same JSON the panel shows) and explains where the traffic goes, leaks and which location fits.
+
+- **Only three changes, all behind a click and revalidated against the live state:** `connect{L#}`, `disconnect`,
+  `leaktest` (it contacts bash.ws, so it never runs by itself and only with the VPN up). Budgets per day: 20 connects,
+  20 disconnects, 5 leak tests. Only one location per proposal set. A forged `pending.json` is refused: the location must
+  be in the current list for its provider and `CheckConnect` passes again (Surfshark must be set up, not already there).
+- **It starts no process** (`Env` is a set of functions, no «run a command»), never imports/deletes profiles, never touches
+  keys, passwords or accounts (Accounts screen / provider website stay manual).
+- The model sees countries, cities, loads and `L#` codes; **never an IP address, host or uuid**. Names are cleaned so they
+  cannot close the `<datos>` fence.
+- Insights by code (`rules.go`): IPv6 leak, an official app open at the same time (two kill switches), server load ≥ 80 %
+  with a lighter server of the same country (≥ 15 points) as a one-click switch, no public IP while connected, key not
+  verified, nothing set up, and a one-click reconnect to the last location when disconnected.
+- Skill: `~/.agents/kb/Skills/vpn-privacidad/`. Tests: `go test ./internal/vpnagent` + 44 mutations + `agents/smoke.sh`.

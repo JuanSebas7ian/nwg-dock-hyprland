@@ -300,6 +300,16 @@ Panel {
           }
         }
         Notice { visible: root.message !== ""; text: root.message; level: root.messageIsError ? "crit" : "info" }
+        AskBox {
+          width: parent.width
+          opened: root.opened
+          view: root.screen
+          foreground: root.foreground
+          urgent: root.urgent
+          fontFamily: root.fontFamily
+          onReleaseFocus: keyCatcher.forceActiveFocus()
+          onChanged: { root.refresh(true); if (root.screen === "locations") root.loadLocations(true) }
+        }
       }
 
       Flickable {
