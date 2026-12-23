@@ -496,6 +496,11 @@ func (g *Agent) context(view string, rf *refs) string {
 	for _, l := range describe(st) {
 		rf.b.WriteString("  " + l + "\n")
 	}
+	if inv, ok := g.LoadInventory(); ok {
+		rf.b.WriteString(inv.Summary(g.now()))
+	} else {
+		rf.b.WriteString("INVENTARIO: aún no se ha hecho (el usuario lo lanza con el botón Inventory o `omarchy-cloud inventory`)\n")
+	}
 	var svc []string
 	n := 0
 	for _, r := range g.Roots {

@@ -5,6 +5,7 @@
 //	omarchy-cloud icloud status|ls [DIR]|keep PATH|mount|unmount|photos-mount|photos-unmount|refresh
 //	omarchy-cloud models | model <name|default>   local models you can pick for the agent
 //	omarchy-cloud ask <text> [--view v]            talk to the cloud agent (local model): reads at once, downloads and mounts wait for a click
+//	omarchy-cloud inventory [--force]            what is stored by type of content, signs of trouble and of waste (read-only)
 //	omarchy-cloud ask-state | ask-apply <id|all> | ask-discard | ask-clear
 package main
 
@@ -23,13 +24,16 @@ import (
 func newAgent() *cloud.Agent {
 	cfg := agentkit.Load()
 	return cloud.NewAgent(cfg.Widget("cloud"), cfg.Model, agentkit.StateDir("cloud"),
-		strings.TrimSpace(agentkit.Brief("nube-archivos")),
+		strings.TrimSpace(agentkit.Brief("nube-archivos")+"\n\n"+agentkit.Brief("nube-inventario-seguridad")),
 		func(ctx context.Context) agentkit.Choice { return agentkit.Pick(ctx, agentkit.Load(), "cloud") })
 }
 
 // agentCmd handles the ask* and model commands; it returns false when cmd is not one of them.
 func agentCmd(a []string) (int, bool) {
 	limit := 30 * time.Second
+	if a[0] == "inventory" {
+		limit = 90 * time.Second
+	}
 	if a[0] == "ask" {
 		limit = 170 * time.Second // up to three rounds with a local model that may have to load first
 	}
@@ -46,6 +50,8 @@ func agentCmd(a []string) (int, bool) {
 			view = a[3]
 		}
 		out(newAgent().Ask(ctx, a[1], view))
+	case "inventory":
+		out(newAgent().Inventory(a[1] == "--force"))
 	case "ask-state", "models":
 		out(newAgent().State(ctx))
 	case "model":

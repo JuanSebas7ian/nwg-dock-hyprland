@@ -55,6 +55,8 @@ Panel {
   property string modelPinned: ""
   property string modelNote: ""
   property bool showModels: false
+  property var inv: null
+  property bool invLoading: false
   // What is open, so "esta carpeta" means something: <service>:<folder>
   readonly property string viewHint: tab === "icloud" ? "icloud:" + icDir : tab === "drive" ? "drive:" : tab === "dropbox" ? "dropbox:" : tab
 
@@ -144,6 +146,12 @@ Panel {
     modelName = r.model || ""
     modelPinned = r.pinned || ""
     modelNote = r.modelNote || ""
+  }
+  function audit() {
+    if (invProc.running || askProc.running) return
+    invLoading = true
+    askNote = ""
+    invProc.running = true
   }
   function pickModel(name) {
     if (modelProc.running) return
@@ -240,6 +248,18 @@ Panel {
           root.askDropped = r.dropped || []
           if ((r.applied || []).length > 0) { root.refresh(); if (root.tab === "icloud") root.icList() }
         } catch (e) { root.askNote = "The agent did not answer" }
+      }
+    }
+  }
+  Process {
+    id: invProc
+    command: [root.ctl, "inventory"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.invLoading = false
+        try { root.inv = JSON.parse(text) } catch (e) { root.askNote = "The inventory did not finish"; return }
+        root.ask("Haz un inventario de lo que tengo guardado por tipo, dime si hay algo sospechoso o malicioso y si estoy optimizando bien el espacio")
       }
     }
   }
@@ -436,6 +456,49 @@ Panel {
             fontFamily: root.fontFamily
             onClicked: { root.ask(askField.text); askField.text = "" }
           }
+        }
+        Flow {
+          visible: true
+          width: parent.width
+          spacing: Style.space(4)
+          Chip { label: root.invLoading ? "󰑐 Scanning… (up to 25 s)" : "󰒃 Inventory & security"; onClicked: root.audit() }
+        }
+        Column {
+          // findings come from code, not from the model: they are shown as they are
+          visible: !!root.inv && (root.inv.findings || []).length > 0
+          width: parent.width
+          spacing: Style.space(2)
+          Repeater {
+            model: root.inv ? (root.inv.findings || []).slice(0, 6) : []
+            Text {
+              required property var modelData
+              width: parent.width
+              textFormat: Text.PlainText
+              text: (modelData.level === "critical" ? "⛔ " : modelData.level === "high" ? "⚠ " : "• ") + modelData.kind + " · " + modelData.root + (modelData.rel ? "/" + modelData.rel : "") + (modelData.detail ? " — " + modelData.detail : "")
+              color: modelData.level === "critical" || modelData.level === "high" ? root.urgent : root.foreground
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+              wrapMode: Text.WordWrap
+            }
+          }
+          Text {
+            visible: !!root.inv && (root.inv.findings || []).length > 6
+            textFormat: Text.PlainText
+            text: "… and " + (root.inv ? (root.inv.findings || []).length - 6 : 0) + " more (names, sizes and dates only: this is not an antivirus)"
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+          }
+        }
+        Text {
+          visible: !!root.inv && (root.inv.findings || []).length === 0
+          width: parent.width
+          textFormat: Text.PlainText
+          text: "No security findings (names, sizes and dates only: this is not an antivirus)"
+          color: root.dim
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+          wrapMode: Text.WordWrap
         }
         Flow {
           visible: root.models.length > 0 || root.modelName !== ""

@@ -65,6 +65,9 @@ func RC(sock, method string, params M) (M, error) {
 	return data, nil
 }
 
+// lookPath is exec.LookPath, replaceable in tests.
+var lookPath = exec.LookPath
+
 func run(timeout time.Duration, name string, args ...string) (string, string, int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
