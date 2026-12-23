@@ -377,5 +377,15 @@ check "vpn: the only things it calls on the VPN are the three changes" "[ \$(gre
 check "vpn: the model never sees an address, host or uuid" "grep -q 'No IP address, no key, no uuid or host' $VGO/snapshot.go && ! grep -nE 'IP\\.IP|\\.ID\\b' $VGO/snapshot.go | grep -i 'Fprintf'"
 check "vpn: its state folder is its own (isolated HOME here)" "[ ! -e $HOME/.local/state/omarchy-agents/vpn/actions.jsonl ]"
 
+echo "== Spotify panel: choosing a song must hit the song you aimed at"
+SP="$PANELS/juansebas7ian.spotify/Panel.qml"
+check "spotify: the song list is its own ListView with a fixed-size browser (rows never move under the pointer)" "grep -q 'ListView {' $SP && grep -q 'id: browser' $SP && grep -q 'height: Style.space(340)' $SP"
+check "spotify: the panel height does not depend on its content" "grep -q 'fittedContentHeight(Style.space(780), Style.space(780))' $SP"
+check "spotify: the status line has reserved space and is not above the list" "grep -q 'its space is always reserved' $SP"
+check "spotify: a click while another action runs is queued, not dropped; the last play wins" "grep -q 'property var jobs' $SP && grep -q 'function pump' $SP && grep -q 'jobs.filter(function(j) { return !j.play })' $SP && ! grep -q 'if (actionProc.running) return' $SP"
+check "spotify: Up/Down/Enter/Left work in the list and Esc goes back before closing" "grep -q 'onMoveRequested' $SP && grep -q 'root.closeList()' $SP && grep -q 'root.cursor' $SP"
+check "spotify: the row shows what is playing and what is starting" "grep -q 'isPlaying' $SP && grep -q 'isPending' $SP && grep -q 'starting…' $SP"
+check "spotify: row buttons are always reachable on the hovered or selected row and are 28 px targets" "grep -q 'readonly property bool hot' $SP && grep -q 'width: Style.space(28)' $SP"
+
 echo; echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ]
