@@ -141,7 +141,7 @@ func (x *fx) healthy() {
 	x.cmds["systemctl is-active firewalld"] = "inactive\n"
 	x.cmds["systemctl is-active sshd"] = "inactive\n"
 	x.cmds["systemctl is-active ssh"] = "inactive\n"
-	x.cmds["ss -tulnH"] = "udp UNCONN 0 0 127.0.0.1:323 0.0.0.0:*\n"
+	x.cmds["ss -tulnpH"] = "udp UNCONN 0 0 127.0.0.1:323 0.0.0.0:*\n"
 	x.cmds["pacman -Qq amd-ucode"] = "amd-ucode\n"
 	x.cmds["fwupdmgr security --json"] = `{"SecurityAttributes":[]}`
 	x.cmds["checkupdates"] = ""

@@ -254,6 +254,9 @@ func rescueReply(raw string) string {
 
 // "no actualices", "solo dime", "todavía no": the user said not to change anything. Every change is dropped, not even
 // offered.
+// updateRe: the user talks about updating or installing. Without it, no update is ever proposed.
+var updateRe = regexp.MustCompile(`(?i)\b(actuali[zc]\w*|instal\w*|updat\w*|upgrad\w*|parche\w*|parchea\w*|novedades)\b`)
+
 var holdRe = regexp.MustCompile(`(?i)\b(no|sin|nunca)\s+(me\s+)?(lo\s+|la\s+)?(actuali\w*|instal\w*|cambi\w*|toqu\w*|hag\w*|acept\w*|abr\w*)|\b(solo|s[oó]lo|solamente)\s+(dime|mu[eé]strame|expl[ií]ca\w*|revisa|pregunt\w*|cu[eé]ntame)|\btodav[ií]a\s+no\b|\bpor\s+ahora\s+no\b`)
 
 var codeWord = regexp.MustCompile(`\bH\d{1,3}\b`)
@@ -470,6 +473,7 @@ func (g *Agent) Ask(ctx context.Context, text, view string) Answer {
 	ans.Reply = g.humanize(agentkit.Clean(out.Reply, 700))
 
 	hold := holdRe.MatchString(text)
+	wantsUpdate := updateRe.MatchString(text)
 	ids := 0
 	seen := map[string]bool{}
 	for _, a := range changes {
@@ -480,6 +484,11 @@ func (g *Agent) Ask(ctx context.Context, text, view string) Answer {
 		seen[k] = true
 		if hold {
 			dropped("you asked not to change anything: " + a.Label)
+			continue
+		}
+		// the prompt asks the model not to offer updates on a security or specs question; the code enforces it
+		if (a.Type == "update_drivers" || a.Type == "update_firmware") && !wantsUpdate {
+			dropped("you did not ask for an update: " + a.Label)
 			continue
 		}
 		ids++

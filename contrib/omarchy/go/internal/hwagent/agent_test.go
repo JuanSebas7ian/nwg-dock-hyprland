@@ -152,13 +152,13 @@ func TestApplyRevalidatesEverything(t *testing.T) {
 		if _, err := x.ag.Apply(t.Context(), "all"); err != nil {
 			t.Fatal(err)
 		}
-		x.ag.Ask(t.Context(), "otra vez", "")
+		x.ag.Ask(t.Context(), "actualiza otra vez", "")
 		x.now = x.now.Add(5 * time.Minute)
 		if _, err := x.ag.Apply(t.Context(), "all"); err == nil || len(x.termRun) != 1 {
 			t.Fatalf("a second launch in 5 minutes: %v %v", err, x.termRun)
 		}
 		x.now = x.now.Add(30 * time.Minute)
-		x.ag.Ask(t.Context(), "otra vez", "")
+		x.ag.Ask(t.Context(), "actualiza otra vez", "")
 		if _, err := x.ag.Apply(t.Context(), "all"); err != nil || len(x.termRun) != 2 {
 			t.Fatalf("%v %v", err, x.termRun)
 		}
@@ -167,13 +167,13 @@ func TestApplyRevalidatesEverything(t *testing.T) {
 		x := setup()
 		for i := 0; i < launchesPerDay; i++ {
 			x.now = x.now.Add(time.Hour)
-			x.ag.Ask(t.Context(), "otra", "")
+			x.ag.Ask(t.Context(), "actualiza otra", "")
 			if _, err := x.ag.Apply(t.Context(), "all"); err != nil {
 				t.Fatalf("launch %d: %v", i, err)
 			}
 		}
 		x.now = x.now.Add(time.Hour)
-		x.ag.Ask(t.Context(), "otra", "")
+		x.ag.Ask(t.Context(), "actualiza otra", "")
 		if _, err := x.ag.Apply(t.Context(), "all"); err == nil || len(x.termRun) != launchesPerDay {
 			t.Fatalf("%v %d", err, len(x.termRun))
 		}
@@ -192,17 +192,17 @@ func TestApplyRevalidatesEverything(t *testing.T) {
 
 func TestFirmwareProposalOnlyForVerifiedNonBios(t *testing.T) {
 	x := newFx(t, `{"reply":"ok","actions":[{"type":"update_firmware"}]}`)
-	if a := x.ag.Ask(t.Context(), "firmware", ""); len(a.Proposals) != 0 {
+	if a := x.ag.Ask(t.Context(), "actualiza el firmware", ""); len(a.Proposals) != 0 {
 		t.Fatal("no firmware known yet")
 	}
 	x.cmds["fwupdmgr get-updates --json"] = `{"Devices":[{"Name":"System Firmware","Plugin":"uefi_capsule","Version":"1","Flags":["is-system-firmware"],"Releases":[{"Version":"2","RemoteId":"lvfs","TrustFlags":["payload","metadata"]}]}]}`
 	x.codes["fwupdmgr get-updates --json"] = 0
 	x.ag.Trk.Run(true)
-	if a := x.ag.Ask(t.Context(), "firmware", ""); len(a.Proposals) != 0 {
+	if a := x.ag.Ask(t.Context(), "actualiza el firmware", ""); len(a.Proposals) != 0 {
 		t.Fatalf("the BIOS is never offered: %+v", a)
 	}
 	x.fw()
-	a := x.ag.Ask(t.Context(), "firmware", "")
+	a := x.ag.Ask(t.Context(), "actualiza el firmware", "")
 	if len(a.Proposals) != 1 {
 		t.Fatalf("%+v", a)
 	}
@@ -213,7 +213,7 @@ func TestFirmwareProposalOnlyForVerifiedNonBios(t *testing.T) {
 	x.cmds["fwupdmgr get-updates --json"] = ""
 	x.codes["fwupdmgr get-updates --json"] = 2
 	x.now = x.now.Add(time.Hour)
-	x.ag.Ask(t.Context(), "firmware", "")
+	x.ag.Ask(t.Context(), "actualiza el firmware", "")
 	x.ag.savePending([]Proposal{{ID: "a1", Action: Action{Type: "update_firmware", Label: "x"}}})
 	if _, err := x.ag.Apply(t.Context(), "a1"); err == nil {
 		t.Fatal("must re-check right before launching")
@@ -450,5 +450,37 @@ func TestStateAndHistory(t *testing.T) {
 	b, _ := json.Marshal(s)
 	if strings.Contains(string(b), "password") {
 		t.Fatal("state")
+	}
+}
+
+func TestUpdatesAreOnlyProposedWhenTheUserTalksAboutUpdating(t *testing.T) {
+	for _, q := range []string{"¿Cómo está la seguridad de mi PC?", "¿Qué hay del firmware y Secure Boot?", "¿Qué CPU tengo?", "explícame los hallazgos"} {
+		x := newFx(t, `{"reply":"hay","actions":[{"type":"update_drivers"},{"type":"update_firmware"}]}`)
+		x.pend()
+		x.fw()
+		a := x.ag.Ask(t.Context(), q, "security")
+		if len(a.Proposals) != 0 {
+			t.Fatalf("%q was answered with an update proposal: %+v", q, a.Proposals)
+		}
+	}
+	for _, q := range []string{"actualiza los drivers", "instala todo", "hay que hacer el update?", "aplica el parche", "busca novedades"} {
+		x := newFx(t, `{"reply":"hay","actions":[{"type":"update_drivers"}]}`)
+		x.pend()
+		if a := x.ag.Ask(t.Context(), q, ""); len(a.Proposals) != 1 {
+			t.Fatalf("%q should allow the proposal: %+v", q, a)
+		}
+	}
+}
+
+func TestFirmwareUpdateAlsoNeedsTheUserToAsk(t *testing.T) {
+	x := newFx(t, `{"reply":"hay","actions":[{"type":"update_firmware"}]}`)
+	x.fw()
+	if a := x.ag.Ask(t.Context(), "¿cómo está la seguridad?", "security"); len(a.Proposals) != 0 {
+		t.Fatalf("%+v", a.Proposals)
+	}
+	y := newFx(t, `{"reply":"hay","actions":[{"type":"update_firmware"}]}`)
+	y.fw()
+	if a := y.ag.Ask(t.Context(), "actualiza el firmware", ""); len(a.Proposals) != 1 {
+		t.Fatalf("%+v", a)
 	}
 }

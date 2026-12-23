@@ -40,8 +40,8 @@ func TestEachSecurityCheck(t *testing.T) {
 			x.cmds["lsblk -J -o NAME,TYPE,MOUNTPOINTS"] = `{"blockdevices":[{"name":"sda","type":"disk","children":[{"name":"sda1","type":"part","mountpoints":["/"]}]}]}`
 		}},
 		{"no firewall", "no-firewall", "high", func(x *fx) { x.cmds["systemctl is-active ufw"] = "inactive\n" }},
-		{"risky port", "ports-risky", "high", func(x *fx) { x.cmds["ss -tulnH"] += "tcp LISTEN 0 4096 0.0.0.0:445 0.0.0.0:*\n" }},
-		{"risky port on ipv6", "ports-risky", "high", func(x *fx) { x.cmds["ss -tulnH"] += "tcp LISTEN 0 4096 [::]:3389 [::]:*\n" }},
+		{"risky port", "ports-risky", "high", func(x *fx) { x.cmds["ss -tulnpH"] += "tcp LISTEN 0 4096 0.0.0.0:445 0.0.0.0:*\n" }},
+		{"risky port on ipv6", "ports-risky", "high", func(x *fx) { x.cmds["ss -tulnpH"] += "tcp LISTEN 0 4096 [::]:3389 [::]:*\n" }},
 		{"ssh password", "ssh-password", "high", func(x *fx) {
 			x.cmds["systemctl is-active sshd"] = "active\n"
 			x.files["/etc/ssh/sshd_config"] = "PasswordAuthentication yes\n"
@@ -82,13 +82,13 @@ func TestEachSecurityCheck(t *testing.T) {
 
 func TestLoopbackPortsAndSafeCasesStayQuiet(t *testing.T) {
 	x := newFx(t, "")
-	x.cmds["ss -tulnH"] = "tcp LISTEN 0 4096 127.0.0.1:445 0.0.0.0:*\ntcp LISTEN 0 4096 [::1]:3389 [::]:*\n"
+	x.cmds["ss -tulnpH"] = "tcp LISTEN 0 4096 127.0.0.1:445 0.0.0.0:*\ntcp LISTEN 0 4096 [::1]:3389 [::]:*\n"
 	x.cmds["systemctl is-active sshd"] = "inactive\n"
 	if r := x.scan(); len(r.Findings) != 0 {
 		t.Fatalf("%+v", r.Findings)
 	}
 	// a harmless open port is only information, never a risk
-	x.cmds["ss -tulnH"] = "tcp LISTEN 0 4096 0.0.0.0:8080 0.0.0.0:*\n"
+	x.cmds["ss -tulnpH"] = "tcp LISTEN 0 4096 0.0.0.0:8080 0.0.0.0:*\n"
 	r := x.scan()
 	f := find(r, "ports-open")
 	if f == nil || f.Level != "info" || r.Verdict != "clean" {
@@ -111,8 +111,8 @@ func TestVerdictFollowsTheWorstFinding(t *testing.T) {
 
 func TestPartialChecksAreReportedNotHidden(t *testing.T) {
 	x := newFx(t, "")
-	x.codes["ss -tulnH"] = 1
-	x.cmds["ss -tulnH"] = ""
+	x.codes["ss -tulnpH"] = 1
+	x.cmds["ss -tulnpH"] = ""
 	x.codes["lsblk -J -o NAME,TYPE,MOUNTPOINTS"] = 1
 	r := x.scan()
 	if strings.Join(r.Partial, ",") != "lsblk,ss" && strings.Join(r.Partial, ",") != "ss,lsblk" {
@@ -283,6 +283,88 @@ func TestFindingTextCannotCloseTheDataBlock(t *testing.T) {
 	for _, f := range r.Findings {
 		if strings.ContainsAny(f.Evidence+f.Title, "<>") {
 			t.Fatalf("markup survived: %+v", f)
+		}
+	}
+}
+
+func TestPortNoiseIsNotExposureAndListenersAreNamed(t *testing.T) {
+	x := newFx(t, "")
+	x.cmds["systemctl is-active ufw"] = "active\n"
+	x.cmds["systemctl is-active sshd"] = "inactive\n"
+	x.cmds["ss -tulnpH"] = "" +
+		"udp UNCONN 0 0 224.0.0.251:5353 0.0.0.0:* users:((\"chrome\",pid=1,fd=3))\n" + // mDNS group join
+		"udp UNCONN 0 0 [fe80::1%eno1]:546 [::]:*\n" + // DHCPv6 client
+		"tcp LISTEN 0 4096 172.17.0.1:53 0.0.0.0:*\n" + // container bridge gateway
+		"udp UNCONN 0 0 172.20.0.1:53 0.0.0.0:*\n" + // compose network gateway
+		"tcp LISTEN 0 4096 *:1716 *:* users:((\"kdeconnectd\",pid=2,fd=4))\n" +
+		"tcp LISTEN 0 4096 0.0.0.0:17500 0.0.0.0:* users:((\"dropbox\",pid=3,fd=5))\n"
+	f := find(x.scan(), "ports-open")
+	if f == nil {
+		t.Fatal("two real listeners must still be reported")
+	}
+	if !strings.HasPrefix(f.Title, "2 ports") {
+		t.Fatalf("noise counted: %s | %s", f.Title, f.Evidence)
+	}
+	for _, want := range []string{"tcp/1716 (kdeconnectd)", "tcp/17500 (dropbox)", "firewall: active (ufw)"} {
+		if !strings.Contains(f.Evidence, want) {
+			t.Fatalf("missing %q in %q", want, f.Evidence)
+		}
+	}
+	for _, noise := range []string{"5353", "546", "172."} {
+		if strings.Contains(f.Evidence, noise) {
+			t.Fatalf("%q must not be listed: %s", noise, f.Evidence)
+		}
+	}
+}
+
+func TestNotExposedBoundaries(t *testing.T) {
+	for _, c := range []struct {
+		proto, host, port string
+		want              bool
+	}{
+		{"udp", "224.0.0.251", "5353", true},
+		{"udp", "[ff02::fb]", "5353", true},
+		{"udp", "[fe80::1%eno1]", "546", true},
+		{"udp", "[fe80::fd9b:70a7:d451:a53f]%eno1", "546", true}, // the form ss really prints
+		{"udp", "[fe80::fd9b:70a7:d451:a53f]%eno1", "5353", false},
+		{"udp", "[fe80::1%eno1]", "5353", false}, // link-local but another service
+		{"tcp", "[fe80::1%eno1]", "546", false},
+		{"udp", "[2001:db8::1]", "546", false},
+		{"tcp", "172.17.0.1", "53", true},
+		{"tcp", "172.31.0.1", "53", true},
+		{"tcp", "172.15.0.1", "53", false},
+		{"tcp", "172.32.0.1", "53", false},
+		{"tcp", "172.17.0.2", "53", false}, // not the gateway
+		{"tcp", "192.168.1.5", "53", false},
+		{"tcp", "0.0.0.0", "53", false},
+		{"tcp", "*", "1716", false},
+		{"tcp", "[::]", "22", false},
+	} {
+		if got := notExposed(c.proto, c.host, c.port); got != c.want {
+			t.Errorf("%v: got %v", c, got)
+		}
+	}
+}
+
+func TestRiskyPortOnABridgeAddressStaysHidden_ButOnTheLanIsReported(t *testing.T) {
+	x := newFx(t, "")
+	x.cmds["systemctl is-active sshd"] = "inactive\n"
+	x.cmds["ss -tulnpH"] = "tcp LISTEN 0 4096 192.168.1.5:445 0.0.0.0:* users:((\"smbd\",pid=9,fd=1))\n"
+	f := find(x.scan(), "ports-risky")
+	if f == nil || !strings.Contains(f.Evidence, "tcp/445 (smbd)") {
+		t.Fatalf("%+v", f)
+	}
+}
+
+func TestListenerNamesAreCleanedFromSS(t *testing.T) {
+	for line, want := range map[string]string{
+		`tcp LISTEN 0 1 *:1 *:* users:(("dropbox",pid=3,fd=5))`: "dropbox",
+		`tcp LISTEN 0 1 *:1 *:*`:                                "",
+		`tcp LISTEN 0 1 *:1 *:* users:(("a b; rm",pid=3,fd=5))`: "",
+		`tcp LISTEN 0 1 *:1 *:* users:(("x</datos>",pid=3))`:    "",
+	} {
+		if got := listener(line); got != want {
+			t.Errorf("%q: %q != %q", line, got, want)
 		}
 	}
 }

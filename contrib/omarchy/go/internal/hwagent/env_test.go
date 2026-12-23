@@ -9,7 +9,7 @@ import (
 // is refused by code before any process starts.
 func TestAllowlistAcceptsOnlyReadOnlyCommands(t *testing.T) {
 	ok := [][]string{
-		{"lspci", "-nn"}, {"lsusb"}, {"lscpu"}, {"ss", "-tulnH"}, {"uname", "-r"}, {"sensors", "-j"},
+		{"lspci", "-nn"}, {"lsusb"}, {"lscpu"}, {"ss", "-tulnH"}, {"ss", "-tulnpH"}, {"uname", "-r"}, {"sensors", "-j"},
 		{"lsblk", "-J", "-o", "NAME,TYPE,MOUNTPOINTS"}, {"lsblk", "-J", "-b", "-d", "-o", "NAME,MODEL,SIZE,ROTA,TRAN,TYPE"},
 		{"systemctl", "is-active", "ufw"}, {"systemctl", "is-enabled", "sshd"}, {"systemctl", "--failed", "--no-legend"}, {"systemctl", "--user", "--failed"},
 		{"fwupdmgr", "get-devices", "--json"}, {"fwupdmgr", "get-updates", "--json"}, {"fwupdmgr", "security", "--json"},

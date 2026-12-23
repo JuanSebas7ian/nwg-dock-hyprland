@@ -3,6 +3,7 @@ package hwagent
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -126,16 +127,16 @@ func (s Security) Scan(deep bool) SecReport {
 		}
 	})
 	step("firewall and exposed ports", func() {
-		fw := false
+		fw, fwName := false, ""
 		for _, u := range []string{"ufw", "nftables", "firewalld"} {
 			if o, _ := e.Run(3*time.Second, "systemctl", "is-active", u); strings.TrimSpace(o) == "active" {
-				fw = true
+				fw, fwName = true, u
 			}
 		}
 		if !fw {
 			s.add(&f, "no-firewall", "high", "No firewall is running", "ufw, nftables and firewalld are inactive", "Enable ufw (default: deny incoming).")
 		}
-		out, code := e.Run(5*time.Second, "ss", "-tulnH")
+		out, code := e.Run(5*time.Second, "ss", "-tulnpH")
 		if code != 0 {
 			partial = append(partial, "ss")
 			return
@@ -155,9 +156,16 @@ func (s Security) Scan(deep bool) SecReport {
 			if strings.HasPrefix(host, "127.") || host == "[::1]" || strings.HasPrefix(host, "[::ffff:127.") || strings.HasPrefix(host, "127.0.0.53") {
 				continue
 			}
+			if notExposed(p[0], host, port) {
+				continue
+			}
 			tag := p[0] + "/" + port
+			riskyHit := riskyPorts[port]
+			if who := listener(l); who != "" {
+				tag += " (" + who + ")"
+			}
 			open = append(open, tag)
-			if riskyPorts[port] {
+			if riskyHit {
 				risky = append(risky, tag)
 			}
 		}
@@ -166,7 +174,13 @@ func (s Security) Scan(deep bool) SecReport {
 			s.add(&f, "ports-risky", "high", "Risky service listening on the network", strings.Join(uniq(risky), ", "), "Stop the service or block the port in the firewall.")
 		}
 		if len(open) > 0 {
-			s.add(&f, "ports-open", "info", fmt.Sprintf("%d ports listen beyond this PC", len(open)), strings.Join(first(open, 14), ", "), "Fine if the firewall limits them to your LAN (ufw status).")
+			fix := "Fine if the firewall limits them to your LAN."
+			ev := strings.Join(first(open, 14), ", ")
+			if fw {
+				ev += " · firewall: active (" + fwName + ")"
+				fix = "A firewall is running, which normally keeps these to your LAN; `sudo ufw status` shows the exact rules. Stop the program if you do not use it."
+			}
+			s.add(&f, "ports-open", "info", fmt.Sprintf("%d ports listen beyond this PC", len(open)), ev, fix)
 		}
 	})
 	step("SSH server", func() {
@@ -513,4 +527,39 @@ func (s Security) TrustUSB(id string) error {
 		}
 	}
 	return fmt.Errorf("that device is not connected now")
+}
+
+var userRe = regexp.MustCompile(`users:\(\("([A-Za-z0-9._+-]{1,30})"`)
+
+// listener is the program that owns a socket, from the `users:(("name",pid=…))` column of `ss -p` ("" when ss cannot say).
+func listener(line string) string {
+	if m := userRe.FindStringSubmatch(line); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+// notExposed: sockets that listen on this machine but are not a service offered to the network. Multicast groups (mDNS
+// joins), the DHCPv6 client on its link-local address, and the gateway address of a container bridge (172.16/12, ".1":
+// Docker and compose networks) are not exposure.
+func notExposed(proto, host, port string) bool {
+	// ss writes a link-local address as "[fe80::1]%eno1" (zone after the bracket); accept "[fe80::1%eno1]" too
+	h := strings.TrimPrefix(host, "[")
+	if i := strings.IndexAny(h, "]%"); i >= 0 {
+		h = h[:i]
+	}
+	ip := net.ParseIP(h)
+	if ip == nil {
+		return false
+	}
+	if ip.IsMulticast() {
+		return true
+	}
+	if proto == "udp" && port == "546" && ip.IsLinkLocalUnicast() {
+		return true
+	}
+	if v4 := ip.To4(); v4 != nil && v4[0] == 172 && v4[1] >= 16 && v4[1] <= 31 && v4[3] == 1 {
+		return true
+	}
+	return false
 }
