@@ -1,0 +1,11 @@
+[Unit]
+Description=Hardware watch: security scan, driver/firmware tracking and validation, notices for what is new (omarchy-hw watch)
+After=graphical-session.target network-online.target
+
+[Service]
+Type=oneshot
+# Read-only: it never installs, updates or changes anything; it only tells the desktop.
+ExecStart=%h/.local/bin/omarchy-hw watch --notify
+Nice=10
+MemoryMax=400M
+TimeoutStartSec=600

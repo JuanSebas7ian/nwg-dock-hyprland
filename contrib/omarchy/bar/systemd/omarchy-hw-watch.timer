@@ -1,0 +1,11 @@
+[Unit]
+Description=Watch drivers, firmware and security every 6 hours
+
+[Timer]
+OnStartupSec=6min
+OnUnitActiveSec=6h
+AccuracySec=2min
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

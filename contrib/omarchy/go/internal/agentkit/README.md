@@ -30,6 +30,16 @@ Config: `~/.config/omarchy-agents/config.json` (`model.{url,name,timeout,runner}
 
 Widgets done: **Spotify** (`internal/spotify/agent.go`, `taste.go`; skills `spotify-dj`, `generos-y-recomendaciones`) and **Cloud** (`internal/cloud/agent.go`, `inventory.go`, `doctor.go`, `content.go`; skills `nube-archivos`, `nube-inventario-seguridad`, `nube-cuentas-diagnostico`, `nube-busqueda-respuestas`: search/list/refresh at once, offline copies and mounts only by click, no delete/move/upload/sign-in at all).
 
+**Hardware** (`internal/hwagent`, CLI `omarchy-hw`; skill `hardware-firmware-seguridad`): answers spec questions, scans security
+(findings are computed by code: CPU vulnerabilities, Secure Boot, encryption, firewall, ports, SSH, new USB devices, SMART,
+overdue security updates, fwupd HSI), tracks and validates drivers/firmware/BIOS, and proposes updates. It can only run an
+allowlist of **read-only** commands (`Allowed` in `env.go`; no sudo, shell, package install, service restart, `hwcheck baseline`);
+the only things it can ever launch are `omarchy-drivers update` / `omarchy-drivers firmware` in a terminal, by click, after the
+compatibility check, hardware validation, pending list, lock, rate limit (20 min) and budget (3/day) are checked again. Firmware is
+proposed only if fwupd's remote is LVFS with trusted payload and metadata and it is not system firmware: **the BIOS is never
+flashed from here**. Accepting a risk is a click and a critical finding can never be accepted. `omarchy-hw-watch.timer` (6 h) runs
+`omarchy-hw watch --notify`: one desktop notice per new serious problem, nothing is changed.
+
 ## Suggested questions per screen
 
 Every widget screen with an Ask field offers 3-6 ready-made questions as chips (`✦ label`), the same idea as the study

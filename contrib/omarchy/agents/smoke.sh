@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end smoke test of the widget agents (Cloud and Spotify): the real binaries, built from this checkout, run against
+# End-to-end smoke test of the widget agents (Cloud, Spotify and Hardware): the real binaries, built from this checkout, run against
 # an ISOLATED HOME/state/config with a stand-in for Pi (the model). It never touches your real state, clouds or Spotify.
 #   agents/smoke.sh          offline checks
 #   agents/smoke.sh --live   also validates the installed plugins and opens every Cloud/Spotify tab without QML errors
@@ -16,8 +16,8 @@ check() { if eval "$2"; then ok "$1"; else bad "$1  [$2]"; fi; }
 cleanup() { [ -n "${SMOKE_KEEP:-}" ] && echo "kept: $T" || rm -rf "$T"; }
 trap cleanup EXIT
 
-( cd go && go build -o "$T/omarchy-cloud" ./cmd/omarchy-cloud && go build -o "$T/omarchy-spotify" ./cmd/omarchy-spotify ) || { echo "build failed"; exit 1; }
-CL="$T/omarchy-cloud"; SPT="$T/omarchy-spotify"
+( cd go && go build -o "$T/omarchy-cloud" ./cmd/omarchy-cloud && go build -o "$T/omarchy-spotify" ./cmd/omarchy-spotify && go build -o "$T/omarchy-hw" ./cmd/omarchy-hw ) || { echo "build failed"; exit 1; }
+CL="$T/omarchy-cloud"; SPT="$T/omarchy-spotify"; HW="$T/omarchy-hw"
 REAL_HOME=$HOME; REAL_RUNTIME=${XDG_RUNTIME_DIR:-}; REAL_CFG=${XDG_CONFIG_HOME:-}
 export HOME="$T/home" XDG_CONFIG_HOME="$T/home/.config" XDG_STATE_HOME="$T/home/.local/state" XDG_CACHE_HOME="$T/home/.cache" XDG_RUNTIME_DIR="$T/run"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
@@ -44,6 +44,10 @@ tabs_spotify=$(python3 - "$PANELS/juansebas7ian.spotify/Panel.qml" <<'P'
 import re,sys; s=open(sys.argv[1]).read(); print(" ".join(re.findall(r'Chip \{ label: "[^"]*"; on: root\.tab === "(\w+)"', s)))
 P
 )
+tabs_hw=$(python3 - "$PANELS/juansebas7ian.hardware/Panel.qml" <<'P'
+import re,sys; s=open(sys.argv[1]).read(); print(" ".join(re.findall(r'"(\w+)"', re.search(r'tabOrder: \[([^\]]*)\]', s).group(1))))
+P
+)
 
 echo "== the panels are wired to show the suggestions"
 for w in cloud spotify; do
@@ -52,6 +56,12 @@ for w in cloud spotify; do
   check "$w: refreshes them when the screen changes"                  "grep -q 'onViewHintChanged: if (opened) loadSuggestions()' $P"
   check "$w: a chip sends its question to the agent"                  "grep -q 'onClicked: root.ask(modelData.ask)' $P"
 done
+HP="$PANELS/juansebas7ian.hardware/Panel.qml"
+check "hardware: asks the backend for the suggestions of the open tab" "grep -q '\"suggest\", \"--view\", tab' $HP"
+check "hardware: refreshes them when the tab changes"                  "grep -q 'if (opened) loadSuggestions()' $HP"
+check "hardware: a chip sends its question to the agent"               "grep -q 'onClicked: root.ask(modelData.ask)' $HP"
+check "hardware: has the Security tab and Apply/Discard for proposals" "grep -q 'security: \"SecurityTab\"' $HP && grep -q 'askApply(modelData.id)' $HP && [ -f $PANELS/juansebas7ian.hardware/tabs/SecurityTab.qml ]"
+check "hardware tabs found in the panel" "[ \$(echo $tabs_hw | wc -w) -ge 7 ]"
 check "cloud tabs found in the panel"   "[ \$(echo $tabs_cloud | wc -w) -ge 5 ]"
 check "spotify tabs found in the panel" "[ \$(echo $tabs_spotify | wc -w) -ge 6 ]"
 
@@ -71,8 +81,15 @@ check "spotify: an open playlist has its own questions"  "$SPT suggest --view 'p
 check "spotify: an unknown screen gives an empty list"   "$SPT suggest --view nada | J \"d['suggestions']==[]\" | grep -qx True"
 check "spotify: --all lists every screen plus playlist"  "$SPT suggest | J \"sorted(d['all'])==sorted('$tabs_spotify playlist'.split())\" | grep -qx True"
 
+echo "== every screen offers 3-6 ready-made questions (Hardware)"
+for v in $tabs_hw; do
+  check "hardware/$v" "$HW suggest --view $v | J \"len(d['suggestions']) in range(3,7) and all(s['label'] and s['ask'].endswith(('?','.')) for s in d['suggestions'])\" | grep -qx True"
+done
+check "hardware: an unknown screen gives an empty list" "$HW suggest --view nada | J \"d['suggestions']==[]\" | grep -qx True"
+check "hardware: --all lists every tab"                 "$HW suggest | J \"sorted(d['all'])==sorted('$tabs_hw'.split())\" | grep -qx True"
+
 echo "== no suggestion asks for a change or a secret"
-check "cloud and spotify: none says delete/upload/share/password" "! { $CL suggest; $SPT suggest; } | grep -Eiq '\"(label|ask)\":\"[^\"]*(borra|elimina|delete|sube |subir|comparte|share|contrase|password|token)'"
+check "cloud, spotify and hardware: none says delete/upload/share/password" "! { $CL suggest; $SPT suggest; $HW suggest; } | grep -Eiq '\"(label|ask)\":\"[^\"]*(borra|elimina|delete|sube |subir|comparte|share|contrase|password|token)'"
 
 echo "== each suggestion goes through the real agent (stand-in model, isolated state)"
 n=0; okc=0
@@ -100,6 +117,35 @@ for v in $tabs_spotify; do
   done
 done
 check "spotify: all suggestions answered without touching the library or the player" "[ $okc -eq $n ] && [ $n -ge 20 ]"
+n=0; okc=0
+for v in $tabs_hw; do
+  for i in $(seq 0 5); do
+    q=$($HW suggest --view $v | J "d['suggestions'][$i]['ask'] if len(d['suggestions'])>$i else ''")
+    [ -z "$q" ] && continue
+    n=$((n+1))
+    r=$($HW ask "$q" --view "$v" 2>&1)
+    if echo "$r" | J "d['ok'] and d['reply'] and not d.get('applied') and not d.get('proposals')" | grep -qx True \
+       && grep -qF -- "$q" "$PI_LOG"/in.* 2>/dev/null; then okc=$((okc+1)); fi
+  done
+done
+check "hardware: all suggestions answered, nothing proposed or changed" "[ $okc -eq $n ] && [ $n -ge 25 ]"
+check "hardware: the open tab reached the model" "grep -q 'PESTAÑA ABIERTA EN EL PANEL: security' $PI_LOG/in.* && grep -q 'PESTAÑA ABIERTA EN EL PANEL: gpu' $PI_LOG/in.*"
+check "hardware: the model got the spec sheet and no serial or MAC" "grep -q 'ESPECIFICACIONES' $PI_LOG/in.* && ! grep -Eiq '([0-9a-f]{2}:){5}[0-9a-f]{2}|serial' $PI_LOG/in.*"
+
+echo "== hardware: the scan and the specs on this machine (read-only, isolated state)"
+check "specs: board, CPU and memory are there"   "$HW specs | J \"bool(d['board']) and bool(d['cpu']) and 'RAM' in d['memory']\" | grep -qx True"
+check "specs: no serial, MAC or UUID in them"    "! $HW specs | grep -Eiq '([0-9a-f]{2}:){5}[0-9a-f]{2}|serial|[0-9a-f]{8}-[0-9a-f]{4}-'"
+sj=$($HW security)
+check "security: the scan runs and says what it checked"  "echo '$sj' | J \"d['verdict'] in ('clean','attention','risk') and len(d['checked'])>=14\" | grep -qx True"
+check "security: every finding has code, level, evidence and a fix" "echo '$sj' | J \"all(f['code'].startswith('H') and f['level'] in ('critical','high','medium','low','info') and f['evidence'] and f['fix'] for f in d['findings'])\" | grep -qx True"
+check "security: the first scan only wrote the USB baseline (nothing flagged as new)" "echo '$sj' | J \"not any(f['key'].startswith('usb-new:') for f in d['findings'])\" | grep -qx True"
+check "security: a second scan does not flag the same devices" "$HW security | J \"not any(f['key'].startswith('usb-new:') for f in d['findings'])\" | grep -qx True"
+check "security: accepting needs a valid key"             "! $HW accept '../../etc' >/dev/null 2>&1"
+check "hardware: launch refuses anything but drivers or firmware" "! $HW launch 'sudo id' >/dev/null 2>&1"
+check "hardware: processes start only from env.go (allowlist, fixed terminal) and watch.go (notify-send)" "[ \$(grep -Rn 'exec.Command' $ROOT/go/internal/hwagent --include=*.go --exclude=*_test.go | grep -v -e '/env.go' -e '/watch.go' | wc -l) -eq 0 ]"
+check "hardware: nothing in the agent runs sudo or pkexec" "! grep -RnE 'Run\\([^,]*, *\"(sudo|pkexec|doas|su|sh|bash)\"' $ROOT/go/internal/hwagent --include=*.go --exclude=*_test.go"
+check "hardware: the stored state is private (0600)" "[ \$(stat -c %a $XDG_STATE_HOME/omarchy-agents/hardware/security.json) = 600 ]"
+
 check "the model ran confined (offline, no tools, no session)" "cat $PI_LOG/args.* | grep -q -- '--offline' && cat $PI_LOG/args.* | grep -q -- '--no-tools' && cat $PI_LOG/args.* | grep -q -- '--no-session'"
 check "the screen reached the model (cloud tab and folder)" "grep -q 'PESTAÑA ABIERTA EN EL PANEL: photos' $PI_LOG/in.* && grep -qF 'overview' $PI_LOG/in.*"
 check "the screen reached the model (spotify tab and open playlist)" "grep -qF 'recent' $PI_LOG/in.* && grep -q 'taste' $PI_LOG/in.*"
@@ -109,11 +155,13 @@ if [ "${1:-}" = "--live" ]; then
   echo "== live panels (installed widgets)"
   export HOME=$REAL_HOME XDG_RUNTIME_DIR=$REAL_RUNTIME; if [ -n "$REAL_CFG" ]; then export XDG_CONFIG_HOME=$REAL_CFG; else unset XDG_CONFIG_HOME; fi
   unset XDG_STATE_HOME XDG_CACHE_HOME OMARCHY_PI_BIN
-  for w in cloud spotify; do
+  for w in cloud spotify hardware; do
     check "$w plugin validates" "omarchy plugin validate $PANELS/juansebas7ian.$w >/dev/null 2>&1"
   done
   for t in $tabs_cloud; do check "cloud tab $t opens" "omarchy-shell juansebas7ian.cloud tab $t >/dev/null 2>&1"; done
   omarchy-shell juansebas7ian.cloud close >/dev/null 2>&1
+  for t in $tabs_hw; do check "hardware tab $t opens" "omarchy-shell juansebas7ian.hardware tab $t >/dev/null 2>&1"; done
+  omarchy-shell juansebas7ian.hardware close >/dev/null 2>&1
   check "spotify panel opens" "omarchy-shell juansebas7ian.spotify open >/dev/null 2>&1"
   omarchy-shell juansebas7ian.spotify close >/dev/null 2>&1
 fi

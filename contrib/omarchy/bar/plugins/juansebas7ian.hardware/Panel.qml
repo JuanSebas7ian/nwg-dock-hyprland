@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import qs.Commons
@@ -18,6 +19,7 @@ Panel {
   manageIpc: false
 
   readonly property string backend: Quickshell.env("HOME") + "/.local/bin/omarchy-hardwared"
+  readonly property string ctl: Quickshell.env("HOME") + "/.local/bin/omarchy-hw"
   readonly property color foreground: bar ? bar.foreground : Color.foreground
   readonly property color urgent: bar ? bar.urgent : Color.urgent
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
@@ -30,8 +32,8 @@ Panel {
   // ------------------------------------------------------------------ state
   property string tab: "summary"
   readonly property var tabFiles: ({ summary: "SummaryTab", cpu: "CpuTab", gpu: "GpuTab",
-                                     storage: "StorageTab", drivers: "DriversTab", devices: "DevicesTab" })
-  readonly property var tabOrder: ["summary", "cpu", "gpu", "storage", "drivers", "devices"]
+                                     storage: "StorageTab", drivers: "DriversTab", devices: "DevicesTab", security: "SecurityTab" })
+  readonly property var tabOrder: ["summary", "cpu", "gpu", "storage", "drivers", "devices", "security"]
 
   property var live: null
   property var hist: ({ tctl: [], load: [], cooler: [], gpu: [] })
@@ -60,10 +62,100 @@ Panel {
   // Show the lowest battery in the bar only once it is worth looking at (alerts fire at batteryWarn, 15 %).
   readonly property int batteryBarShow: 30
 
+  // ---- the Hardware agent (omarchy-hw): security scan, tracking and questions. Findings come from code, not the model.
+  property var sec: null
+  property var track: null
+  property bool secBusy: false
+  property bool trackBusy: false
+  property string secNote: ""
+  readonly property int secHighCount: sec ? sec.findings.filter(function(f) { return f.level === "critical" || f.level === "high" }).length : 0
+  readonly property string secBadge: secHighCount > 0 ? String(secHighCount) : ""
+  readonly property bool secHot: sec ? sec.verdict === "risk" : false
+
+  property string askReply: ""
+  property var askApplied: []
+  property var askProps: []
+  property var askDropped: []
+  property bool asking: false
+  property string askNote: ""
+  property var models: []
+  property string modelName: ""
+  property string modelPinned: ""
+  property string modelNote: ""
+  property bool showModels: false
+  property var suggestions: []
+  property bool suggestAgain: false
+  function loadSuggestions() {
+    if (suggestProc.running) { suggestAgain = true; return }
+    suggestAgain = false
+    suggestProc.command = [ctl, "suggest", "--view", tab]
+    suggestProc.running = true
+  }
+  function ask(q) {
+    q = String(q || "").trim()
+    if (q === "" || askProc.running) return
+    asking = true
+    askNote = ""
+    askProc.command = [ctl, "ask", q, "--view", tab]
+    askProc.running = true
+  }
+  function askApply(id) {
+    if (askApplyProc.running) return
+    askApplyProc.command = [ctl, "ask-apply", id]
+    askApplyProc.running = true
+  }
+  function applyAgentState(r) {
+    models = r.models || []
+    modelName = r.model || ""
+    modelPinned = r.pinned || ""
+    modelNote = r.modelNote || ""
+  }
+  function pickModel(name) {
+    if (modelProc.running) return
+    showModels = false
+    modelProc.command = [ctl, "model", name]
+    modelProc.running = true
+  }
+  function scanSecurity(deep) {
+    if (secProc.running) return
+    secBusy = true
+    secNote = ""
+    secProc.command = [ctl, "security"].concat(deep ? ["--deep"] : [])
+    secProc.running = true
+  }
+  function loadTracking(force) {
+    if (trackProc.running) return
+    trackBusy = true
+    trackProc.command = [ctl, "track"].concat(force ? ["--force"] : [])
+    trackProc.running = true
+  }
+  function validateNow() {
+    if (valProc.running) return
+    trackBusy = true
+    valProc.running = true
+  }
+  // a click on an update button: the backend re-checks everything and opens the official update in a terminal
+  function launchUpdate(kind) {
+    if (launchProc.running) return
+    secNote = ""
+    launchProc.command = [ctl, "launch", kind]
+    launchProc.running = true
+  }
+  function setAccepted(key, on) {
+    Quickshell.execDetached([ctl, on ? "accept" : "unaccept", key])
+    scanTimer.restart()
+  }
+  function trustUsb(id) {
+    Quickshell.execDetached([ctl, "trust", id])
+    scanTimer.restart()
+  }
+  Timer { id: scanTimer; interval: 700; onTriggered: root.scanSecurity(false) }
+
   function alertsFor(t) { return alerts.filter(function(a) { return a.tab === t }) }
   function tabBadge(t) {
     var n = alertsFor(t).length
     if (t === "drivers" && updateCount > 0) return String(updateCount)
+    if (t === "security") return secBadge
     return n > 0 ? "!" : ""
   }
   readonly property var tabs: [
@@ -72,7 +164,8 @@ Panel {
     { id: "gpu", label: "GPU", badge: tabBadge("gpu"), hot: false },
     { id: "storage", label: "Disks", badge: tabBadge("storage"), hot: alertsFor("storage").some(function(a) { return a.level === "crit" }) },
     { id: "drivers", label: "Drivers", badge: tabBadge("drivers"), hot: alertsFor("drivers").some(function(a) { return a.level === "crit" }) },
-    { id: "devices", label: "Devices", badge: tabBadge("devices"), hot: false }
+    { id: "devices", label: "Devices", badge: tabBadge("devices"), hot: false },
+    { id: "security", label: "Security", badge: secBadge, hot: secHot }
   ]
 
   // ------------------------------------------------------------------ backend
@@ -159,10 +252,18 @@ Panel {
 
   onOpenedChanged: {
     sendView()
-    if (opened) Qt.callLater(function() { keyCatcher.forceActiveFocus() })
-    else message = ""
+    if (opened) {
+      loadSuggestions()
+      if (models.length === 0 && !askStateProc.running) askStateProc.running = true
+      if (!sec && !secProc.running) scanSecurity(false)
+      Qt.callLater(function() { keyCatcher.forceActiveFocus() })
+    } else message = ""
   }
-  onTabChanged: { sendView(); message = ""; loadTab() }
+  onTabChanged: {
+    sendView(); message = ""; loadTab()
+    if (opened) loadSuggestions()
+    if (tab === "security" && !track) loadTracking(false)
+  }
 
   Process {
     id: proc
@@ -177,6 +278,138 @@ Panel {
     onExited: restartTimer.start()
   }
   Timer { id: restartTimer; interval: 3000; onTriggered: proc.running = true }
+
+  Process {
+    id: suggestProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try { var r = JSON.parse(text); root.suggestions = r.ok ? (r.suggestions || []) : [] } catch (e) { root.suggestions = [] }
+        if (root.suggestAgain) root.loadSuggestions()
+      }
+    }
+  }
+  Process {
+    id: askProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.asking = false
+        try {
+          var r = JSON.parse(text)
+          if (r.model) { root.modelName = r.model; root.modelNote = r.modelNote || "" }
+          if (!r.ok) { root.askNote = r.error || "The agent did not answer"; return }
+          root.askReply = r.reply || ""
+          root.askApplied = r.applied || []
+          root.askProps = r.proposals || []
+          root.askDropped = r.dropped || []
+          if ((r.searched || []).length > 0) { secReload.restart() }
+        } catch (e) { root.askNote = "The agent did not answer" }
+      }
+    }
+  }
+  // the agent may have run a scan or a tracking pass: show what it just stored
+  Timer { id: secReload; interval: 300; onTriggered: { root.secLoadStored() } }
+  function secLoadStored() { if (!storedProc.running) storedProc.running = true }
+  Process {
+    id: storedProc
+    command: ["sh", "-c", "cat \"${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-agents/hardware/security.json\" 2>/dev/null; echo; echo @@; cat \"${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-agents/hardware/tracking.json\" 2>/dev/null"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var parts = text.split("@@")
+        try { var a = JSON.parse(parts[0]); if (a && a.findings) root.sec = a } catch (e) {}
+        try { var b = JSON.parse(parts[1]); if (b && b.pending) root.track = b } catch (e) {}
+      }
+    }
+  }
+  Process {
+    id: askStateProc
+    command: [root.ctl, "ask-state"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var r = JSON.parse(text)
+          root.askProps = r.proposals || []
+          root.applyAgentState(r)
+          var h = r.history || []
+          if (root.askReply === "" && h.length > 0) root.askReply = h[h.length - 1].agent
+        } catch (e) {}
+      }
+    }
+  }
+  Process {
+    id: askApplyProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var r = JSON.parse(text)
+          root.askNote = r.ok ? ("Done: " + (r.applied || []).join(", ")) : (r.error || "Could not apply")
+        } catch (e) { root.askNote = "Could not apply" }
+        askStateProc.running = true
+        root.scanSecurity(false)
+      }
+    }
+  }
+  Process {
+    id: modelProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var r = JSON.parse(text)
+          if (r.ok === false) root.askNote = r.error || "Could not change the model"
+          else root.applyAgentState(r)
+        } catch (e) { root.askNote = "Could not change the model" }
+      }
+    }
+  }
+  Process {
+    id: secProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.secBusy = false
+        try { root.sec = JSON.parse(text) } catch (e) { root.secNote = "The scan did not finish" }
+      }
+    }
+  }
+  Process {
+    id: trackProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.trackBusy = false
+        try { root.track = JSON.parse(text) } catch (e) { root.secNote = "The update check did not finish" }
+      }
+    }
+  }
+  Process {
+    id: valProc
+    command: [root.ctl, "validate"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.trackBusy = false
+        try { var v = JSON.parse(text); var t = Object.assign({}, root.track || { pending: [], firmware: [], bios: {}, changes: [] }); t.validation = v; root.track = t } catch (e) { root.secNote = "The validation did not finish" }
+      }
+    }
+  }
+  Process {
+    id: launchProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var r = JSON.parse(text)
+          root.secNote = r.ok ? "Opened in a terminal: type your password there." : (r.error || "Could not open the update")
+          if (r.ok) root.close()
+        } catch (e) { root.secNote = "Could not open the update" }
+      }
+    }
+  }
 
   IpcHandler {
     target: root.ipcTarget
@@ -243,7 +476,7 @@ Panel {
       onTextKey: function(t) {
         if (t === "r" || t === "R") root.refreshTab()
         else if (t === "b") { root.runAndClose("omarchy-launch-or-focus-tui btop") }
-        else if (t >= "1" && t <= "6") root.setTab(root.tabOrder[Number(t) - 1])
+        else if (t >= "1" && t <= "7") root.setTab(root.tabOrder[Number(t) - 1])
       }
 
       Column {
@@ -285,6 +518,128 @@ Panel {
           visible: root.message !== ""
           text: root.message
           level: "warn"
+        }
+
+        // ------------------------------------------------ ask the Hardware agent (every tab)
+        RowLayout {
+          width: parent.width
+          spacing: Style.space(6)
+          TextField {
+            id: askField
+            Layout.fillWidth: true
+            foreground: root.foreground
+            placeholderText: "✦ Ask: «¿qué GPU tengo?», «¿es seguro actualizar?», «¿cómo está mi seguridad?»"
+            enabled: !root.asking
+            onAccepted: { root.ask(text); text = "" }
+            Keys.onEscapePressed: keyCatcher.forceActiveFocus()
+            onActiveFocusChanged: if (activeFocus && root.models.length === 0 && !askStateProc.running) askStateProc.running = true
+          }
+          PanelActionButton {
+            iconText: root.asking ? "󰑐" : "󰒊"
+            tooltipText: "Ask (local model)"
+            foreground: root.foreground
+            fontFamily: root.fontFamily
+            onClicked: { root.ask(askField.text); askField.text = "" }
+          }
+        }
+        Flow {
+          visible: root.suggestions.length > 0 && !root.asking
+          width: parent.width
+          spacing: Style.space(4)
+          Repeater {
+            model: root.suggestions
+            Chip { required property var modelData; label: "✦ " + modelData.label; onClicked: root.ask(modelData.ask) }
+          }
+        }
+        Flow {
+          visible: root.models.length > 0 || root.modelName !== ""
+          width: parent.width
+          spacing: Style.space(4)
+          Chip { label: "󰧑 " + (root.modelName || "model") + (root.modelPinned === "" ? "" : " 󰐃"); on: root.showModels; onClicked: root.showModels = !root.showModels }
+          Repeater {
+            model: root.showModels ? root.models : []
+            Chip { required property var modelData; label: modelData; on: modelData === root.modelName; onClicked: root.pickModel(modelData) }
+          }
+          Chip { visible: root.showModels && root.modelPinned !== ""; label: "Shared default"; onClicked: root.pickModel("default") }
+        }
+        Text {
+          visible: root.modelNote !== ""
+          width: parent.width
+          textFormat: Text.PlainText
+          text: "⚠ " + root.modelNote
+          color: root.urgent
+          font.family: root.fontFamily
+          font.pixelSize: Style.font.caption
+          wrapMode: Text.WordWrap
+        }
+        Column {
+          visible: root.asking || root.askReply !== "" || root.askNote !== "" || root.askProps.length > 0
+          width: parent.width
+          spacing: Style.space(4)
+          Text {
+            visible: root.asking
+            width: parent.width
+            text: "Thinking… (local model; it may run a scan first)"
+            color: root.foreground
+            opacity: 0.6
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+          }
+          Text {
+            visible: root.askReply !== "" && !root.asking
+            width: parent.width
+            textFormat: Text.PlainText
+            text: "✦ " + root.askReply
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.WordWrap
+          }
+          Repeater {
+            model: root.askProps
+            RowLayout {
+              required property var modelData
+              width: parent.width
+              spacing: Style.space(6)
+              Text {
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: modelData.action.label
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.caption
+                wrapMode: Text.WordWrap
+              }
+              Chip { label: "Apply"; onClicked: root.askApply(modelData.id) }
+            }
+          }
+          Flow {
+            visible: root.askProps.length > 0
+            width: parent.width
+            spacing: Style.space(4)
+            Chip { visible: root.askProps.length > 1; label: "Apply all"; onClicked: root.askApply("all") }
+            Chip { label: "Discard"; onClicked: { root.askProps = []; Quickshell.execDetached([root.ctl, "ask-discard"]) } }
+          }
+          Text {
+            visible: root.askDropped.length > 0 && !root.asking
+            width: parent.width
+            textFormat: Text.PlainText
+            text: "Not done: " + root.askDropped.join(" · ")
+            color: root.urgent
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+          Text {
+            visible: root.askNote !== ""
+            width: parent.width
+            textFormat: Text.PlainText
+            text: root.askNote
+            color: root.urgent
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
         }
       }
 
