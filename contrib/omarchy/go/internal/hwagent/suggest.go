@@ -56,6 +56,6 @@ var Suggested = agentkit.Set{
 		agentkit.S("Explain each finding", "Explícame cada hallazgo de seguridad y cómo se corrige."),
 		agentkit.S("Accepted risks", "¿Qué riesgos tengo aceptados y siguen siendo razonables?"),
 		agentkit.S("Firmware security", "¿Cómo está la seguridad del firmware: Secure Boot, TPM y mitigaciones de la CPU?"),
-		agentkit.S("Open ports", "¿Qué puertos están abiertos hacia la red y son seguros?"),
+		agentkit.S("What did autopilot do?", "¿Qué ha arreglado el piloto automático por su cuenta y qué me sugiere hacer?"),
 	},
 }

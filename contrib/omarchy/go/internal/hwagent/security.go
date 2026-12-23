@@ -233,7 +233,8 @@ func (s Security) Scan(deep bool) SecReport {
 		}
 	})
 	step("failed services", func() {
-		for _, a := range [][]string{{"--failed", "--no-legend", "--plain"}, {"--user", "--failed", "--no-legend", "--plain"}} {
+		for i, a := range [][]string{{"--failed", "--no-legend", "--plain"}, {"--user", "--failed", "--no-legend", "--plain"}} {
+			scope := map[bool]string{true: "user-", false: ""}[i == 1]
 			out, code := e.Run(5*time.Second, "systemctl", a...)
 			if code != 0 {
 				continue
@@ -241,7 +242,7 @@ func (s Security) Scan(deep bool) SecReport {
 			n := 0
 			for _, l := range strings.Split(out, "\n") {
 				if p := strings.Fields(l); len(p) > 0 && n < 5 {
-					s.add(&f, "failed-"+p[0], "low", "A service failed: "+p[0], strings.Join(p[:min(len(p), 4)], " "), "journalctl -u "+p[0]+" shows why.")
+					s.add(&f, "failed-"+scope+p[0], "low", "A service failed: "+p[0], strings.Join(p[:min(len(p), 4)], " "), "journalctl -u "+p[0]+" shows why.")
 					n++
 				}
 			}

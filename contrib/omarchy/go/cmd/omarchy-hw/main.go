@@ -8,6 +8,8 @@
 //	omarchy-hw validate                     omarchy-hwcheck + compatibility preflight
 //	omarchy-hw history                      recorded driver/firmware version changes
 //	omarchy-hw watch [--notify]             scan + track + desktop notice for what is new (what the timer runs)
+//	omarchy-hw autopilot [--notify]         scan + track, FIX small reversible things, prepare one-click suggestions (what the timer runs)
+//	omarchy-hw autopilot-state | autopilot undo | autopilot set fix on|off | autopilot-dismiss <id> | ask-apply <pN>
 //	omarchy-hw accept|unaccept <key>        accept a known risk / stop accepting it
 //	omarchy-hw trust <vid:pid>              recognise a USB device that is connected now
 //	omarchy-hw launch drivers|firmware      what the update buttons run: re-checks everything, then opens the OFFICIAL
@@ -48,7 +50,7 @@ func main() {
 	switch a[0] {
 	case "ask":
 		limit = 170 * time.Second
-	case "track", "validate", "watch", "security":
+	case "track", "validate", "watch", "security", "autopilot":
 		limit = 240 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
@@ -82,6 +84,41 @@ func main() {
 			os.Exit(2)
 		}
 		if err := hwagent.SetAccepted(a[1], a[0] == "accept"); err != nil {
+			out(M{"ok": false, "error": err.Error()})
+			os.Exit(1)
+		}
+		out(M{"ok": true})
+	case "autopilot":
+		ag := newAgent()
+		switch a[1] {
+		case "undo":
+			back, err := ag.Undo()
+			if err != nil {
+				out(M{"ok": false, "error": err.Error()})
+				os.Exit(1)
+			}
+			out(M{"ok": true, "restored": back})
+		case "set":
+			if a[2] != "fix" || (a[3] != "on" && a[3] != "off") {
+				out(M{"ok": false, "error": "usage: autopilot set fix on|off"})
+				os.Exit(2)
+			}
+			if err := hwagent.SetAutopilotFix(a[3] == "on"); err != nil {
+				out(M{"ok": false, "error": err.Error()})
+				os.Exit(1)
+			}
+			out(ag.AutopilotState())
+		default:
+			var n hwagent.Notifier
+			if a[1] == "--notify" {
+				n = hwagent.RealNotify
+			}
+			out(ag.Autopilot(n))
+		}
+	case "autopilot-state":
+		out(newAgent().AutopilotState())
+	case "autopilot-dismiss":
+		if err := newAgent().Dismiss(a[1]); err != nil {
 			out(M{"ok": false, "error": err.Error()})
 			os.Exit(1)
 		}
@@ -147,7 +184,7 @@ func main() {
 		newAgent().Clear()
 		out(M{"ok": true})
 	default:
-		fmt.Fprintln(os.Stderr, "usage: omarchy-hw suggest|specs|security|track|validate|history|watch|accept|unaccept|trust|launch|ask|ask-state|ask-apply|ask-discard|ask-clear|models|model")
+		fmt.Fprintln(os.Stderr, "usage: omarchy-hw autopilot|autopilot-state|autopilot-dismiss|suggest|specs|security|track|validate|history|watch|accept|unaccept|trust|launch|ask|ask-state|ask-apply|ask-discard|ask-clear|models|model")
 		os.Exit(2)
 	}
 }

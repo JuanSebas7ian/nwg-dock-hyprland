@@ -33,6 +33,8 @@ type fx struct {
 	codes   map[string]int
 	ran     []string
 	termRun []string
+	fixRan  []string
+	fixCode int
 	termErr error
 	now     time.Time
 	dir     string
@@ -89,6 +91,15 @@ func newFx(t *testing.T, reply string) *fx {
 				return fakeInfo{mode: m}, nil
 			}
 			return nil, os.ErrNotExist
+		},
+		Lstat: os.Lstat, Chmod: os.Chmod,
+		Fix: func(name string, args ...string) (string, int) {
+			if AllowedFix(name, args) != nil {
+				x.fixRan = append(x.fixRan, "REFUSED "+name+" "+strings.Join(args, " "))
+				return "", -2
+			}
+			x.fixRan = append(x.fixRan, name+" "+strings.Join(args, " "))
+			return "", x.fixCode
 		},
 		Terminal: func(c string) error {
 			if x.termErr != nil {

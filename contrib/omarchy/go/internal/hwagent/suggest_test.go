@@ -29,7 +29,7 @@ func TestSuggestionScreensAreTheTabsOfThePanel(t *testing.T) {
 	if strings.Join(tabs, ",") != strings.Join(Views, ",") {
 		t.Fatalf("panel tabs %v, suggestion screens %v", tabs, Views)
 	}
-	for _, need := range []string{`"suggest"`, "root.ask(", "omarchy-hw", "ask-apply", "SecurityTab"} {
+	for _, need := range []string{`"suggest"`, "root.ask(", "omarchy-hw", "ask-apply", "SecurityTab", "autopilot-state", "autopilot", "undo"} {
 		if !strings.Contains(string(b), need) {
 			t.Fatalf("the panel is not wired: missing %s", need)
 		}

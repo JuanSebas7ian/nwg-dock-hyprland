@@ -68,6 +68,24 @@ Panel {
   property bool secBusy: false
   property bool trackBusy: false
   property string secNote: ""
+  // autopilot: what it fixed, what it suggests (one click), and the switch for automatic fixes
+  property var ap: null
+  property bool apBusy: false
+  function loadAutopilot() {
+    if (apStateProc.running) return
+    apStateProc.running = true
+  }
+  function apDo(args) {
+    if (apProc.running) return
+    apBusy = true
+    apProc.command = [ctl].concat(args)
+    apProc.running = true
+  }
+  function apApply(id) { apDo(["ask-apply", id]) }
+  function apDismiss(id) { apDo(["autopilot-dismiss", id]) }
+  function apUndo() { apDo(["autopilot", "undo"]) }
+  function apRun() { apDo(["autopilot"]) }
+  function apFix(on) { apDo(["autopilot", "set", "fix", on ? "on" : "off"]) }
   readonly property int secHighCount: sec ? sec.findings.filter(function(f) { return f.level === "critical" || f.level === "high" }).length : 0
   readonly property string secBadge: secHighCount > 0 ? String(secHighCount) : ""
   readonly property bool secHot: sec ? sec.verdict === "risk" : false
@@ -256,6 +274,7 @@ Panel {
       loadSuggestions()
       if (models.length === 0 && !askStateProc.running) askStateProc.running = true
       if (!sec && !secProc.running) scanSecurity(false)
+      loadAutopilot()
       Qt.callLater(function() { keyCatcher.forceActiveFocus() })
     } else message = ""
   }
@@ -394,6 +413,32 @@ Panel {
       onStreamFinished: {
         root.trackBusy = false
         try { var v = JSON.parse(text); var t = Object.assign({}, root.track || { pending: [], firmware: [], bios: {}, changes: [] }); t.validation = v; root.track = t } catch (e) { root.secNote = "The validation did not finish" }
+      }
+    }
+  }
+  Process {
+    id: apStateProc
+    command: [root.ctl, "autopilot-state"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: { try { root.ap = JSON.parse(text) } catch (e) {} }
+    }
+  }
+  Process {
+    id: apProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        root.apBusy = false
+        try {
+          var r = JSON.parse(text)
+          if (r.ok === false) root.secNote = r.error || "That did not work"
+          else if (r.restored) root.secNote = "Put back: " + r.restored.join(", ")
+          else if (r.applied) root.secNote = "Opened in a terminal: type your password there."
+          else if (r.fixed) root.secNote = r.fixed.length > 0 ? "Fixed " + r.fixed.length + " thing(s)." : "Nothing needed fixing."
+        } catch (e) { root.secNote = "That did not work" }
+        root.loadAutopilot()
+        root.scanSecurity(false)
       }
     }
   }

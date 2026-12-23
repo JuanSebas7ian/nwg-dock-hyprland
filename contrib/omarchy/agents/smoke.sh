@@ -144,6 +144,13 @@ check "security: accepting needs a valid key"             "! $HW accept '../../e
 check "hardware: launch refuses anything but drivers or firmware" "! $HW launch 'sudo id' >/dev/null 2>&1"
 check "hardware: processes start only from env.go (allowlist, fixed terminal) and watch.go (notify-send)" "[ \$(grep -Rn 'exec.Command' $ROOT/go/internal/hwagent --include=*.go --exclude=*_test.go | grep -v -e '/env.go' -e '/watch.go' | wc -l) -eq 0 ]"
 check "hardware: nothing in the agent runs sudo or pkexec" "! grep -RnE 'Run\\([^,]*, *\"(sudo|pkexec|doas|su|sh|bash)\"' $ROOT/go/internal/hwagent --include=*.go --exclude=*_test.go"
+check "autopilot: its state is readable JSON with the switch"  "$HW autopilot-state | J \"d['fixOn'] is True and isinstance(d['suggested'],list) and isinstance(d['recent'],list)\" | grep -qx True"
+check "autopilot: the fix switch turns off and on"             "$HW autopilot set fix off | J \"d['fixOn'] is False\" | grep -qx True && $HW autopilot set fix on | J \"d['fixOn'] is True\" | grep -qx True"
+check "autopilot: bad switch arguments are refused"            "! $HW autopilot set root on >/dev/null 2>&1"
+check "autopilot: undo with nothing to undo fails cleanly"     "! $HW autopilot undo >/dev/null 2>&1"
+check "autopilot: an unknown suggestion cannot be applied or dismissed" "! $HW ask-apply p9 >/dev/null 2>&1 && ! $HW autopilot-dismiss p9 >/dev/null 2>&1"
+check "autopilot: the panel shows it (state, apply, undo, switch)" "grep -q 'autopilot-state' $HP && grep -q 'apApply' $PANELS/juansebas7ian.hardware/tabs/SecurityTab.qml && grep -q 'apUndo' $PANELS/juansebas7ian.hardware/tabs/SecurityTab.qml && grep -q 'apFix' $PANELS/juansebas7ian.hardware/tabs/SecurityTab.qml"
+check "autopilot: it can only restart a user service (one fix call, AllowedFix is the whole list)" "[ \$(grep -c 'Env.Fix(' $ROOT/go/internal/hwagent/autopilot.go) -eq 1 ] && grep -q 'g.Env.Fix(\"systemctl\", \"--user\", \"restart\"' $ROOT/go/internal/hwagent/autopilot.go"
 check "hardware: the stored state is private (0600)" "[ \$(stat -c %a $XDG_STATE_HOME/omarchy-agents/hardware/security.json) = 600 ]"
 
 check "the model ran confined (offline, no tools, no session)" "cat $PI_LOG/args.* | grep -q -- '--offline' && cat $PI_LOG/args.* | grep -q -- '--no-tools' && cat $PI_LOG/args.* | grep -q -- '--no-session'"

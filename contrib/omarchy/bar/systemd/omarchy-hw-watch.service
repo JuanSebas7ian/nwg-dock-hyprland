@@ -1,11 +1,12 @@
 [Unit]
-Description=Hardware watch: security scan, driver/firmware tracking and validation, notices for what is new (omarchy-hw watch)
+Description=Hardware autopilot: scan, track and validate; fix small reversible things; prepare one-click suggestions (omarchy-hw autopilot)
 After=graphical-session.target network-online.target
 
 [Service]
 Type=oneshot
-# Read-only: it never installs, updates or changes anything; it only tells the desktop.
-ExecStart=%h/.local/bin/omarchy-hw watch --notify
+# It only fixes what is small, reversible and needs no root (lower a credentials file mode, restart one failed user
+# service); updates are only suggested, never run. Switch fixes off: omarchy-hw autopilot set fix off
+ExecStart=%h/.local/bin/omarchy-hw autopilot --notify
 Nice=10
 MemoryMax=400M
 TimeoutStartSec=600

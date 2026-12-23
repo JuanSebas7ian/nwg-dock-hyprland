@@ -38,7 +38,12 @@ the only things it can ever launch are `omarchy-drivers update` / `omarchy-drive
 compatibility check, hardware validation, pending list, lock, rate limit (20 min) and budget (3/day) are checked again. Firmware is
 proposed only if fwupd's remote is LVFS with trusted payload and metadata and it is not system firmware: **the BIOS is never
 flashed from here**. Accepting a risk is a click and a critical finding can never be accepted. `omarchy-hw-watch.timer` (6 h) runs
-`omarchy-hw watch --notify`: one desktop notice per new serious problem, nothing is changed.
+`omarchy-hw autopilot --notify` every 2 h: the proactive part. It scans, tracks and validates without the model, and
+fixes by itself only two small, reversible things that need no root: lowering a credentials file / `~/.ssh` that others can read
+(old mode logged, `autopilot undo` restores it; never follows links or reads content) and restarting one failed user service
+(not mounts/sign-ins/syncs/guards; once per 6 h per unit; `AllowedFix` is the whole command list). Everything else (driver or
+firmware update, trusting a new USB device) is a one-click suggestion that expires in 24 h and is re-validated on click.
+Budgets: 20 fixes and 4 restarts a day. `autopilot set fix off` makes it look only.
 
 ## Suggested questions per screen
 

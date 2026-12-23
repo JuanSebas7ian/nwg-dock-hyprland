@@ -34,13 +34,18 @@ type Env struct {
 	Stat   func(p string) (os.FileInfo, error)
 	Now    func() time.Time
 	Home   string
+	// The only two ways the autopilot can change anything by itself (see AllowedFix): lower a credentials file's mode,
+	// and restart one failed user service. Neither needs root.
+	Lstat func(p string) (os.FileInfo, error)
+	Chmod func(p string, m os.FileMode) error
+	Fix   func(name string, args ...string) (string, int)
 	// Terminal opens one of the two fixed official update commands in a floating terminal.
 	Terminal func(cmd string) error
 }
 
 func RealEnv() Env {
 	return Env{Run: SafeRun, Read: hw.Read, Raw: rawRead, List: hw.ListDir, Exists: pathExists,
-		Stat: os.Stat, Now: time.Now, Home: hw.Home(), Terminal: openTerminal}
+		Stat: os.Stat, Lstat: os.Lstat, Chmod: os.Chmod, Fix: SafeFix, Now: time.Now, Home: hw.Home(), Terminal: openTerminal}
 }
 
 func pathExists(p string) bool { _, err := os.Stat(realPath(p)); return err == nil }
@@ -196,4 +201,35 @@ func openTerminal(cmd string) error {
 		return err
 	}
 	return c.Process.Release()
+}
+
+var unitRe = regexp.MustCompile(`^[A-Za-z0-9@._-]+\.service$`)
+
+// AllowedFix is the whole list of commands the autopilot may run that change something: restart ONE failed user
+// service. Nothing else (no --system, no stop/disable, no other verb).
+func AllowedFix(name string, args []string) error {
+	if name == "systemctl" && len(args) == 3 && args[0] == "--user" && args[1] == "restart" && unitRe.MatchString(args[2]) {
+		return nil
+	}
+	return errNotAllowed
+}
+
+// SafeFix runs an allowed fix command; refused ones return -2 without starting anything.
+func SafeFix(name string, args ...string) (string, int) {
+	if AllowedFix(name, args) != nil {
+		return "", -2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name, args...)
+	var o strings.Builder
+	cmd.Stdout = &o
+	err := cmd.Run()
+	if ee, ok := err.(*exec.ExitError); ok {
+		return o.String(), ee.ExitCode()
+	}
+	if err != nil {
+		return "", -1
+	}
+	return o.String(), 0
 }

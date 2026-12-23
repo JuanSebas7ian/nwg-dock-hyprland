@@ -174,6 +174,7 @@ func (g *Agent) context(view string) string {
 	} else {
 		b.WriteString("SEGURIDAD: todavía no hay escaneo guardado; pide scan{security}.\n")
 	}
+	b.WriteString(g.AutopilotState().Text(g.now()))
 	if t, ok := g.Trk.Load(); ok {
 		b.WriteString(t.Text(g.now()))
 		if h := g.Trk.History(5); len(h) > 0 {
@@ -613,6 +614,13 @@ func (g *Agent) loadPending() pending {
 }
 
 func (g *Agent) Apply(ctx context.Context, id string) ([]string, error) {
+	if strings.HasPrefix(id, "p") && id != "all" {
+		l, err := g.ApplySuggested(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		return []string{l}, nil
+	}
 	p := g.loadPending()
 	if len(p.Proposals) == 0 {
 		return nil, errors.New("there is nothing to apply (proposals expire after 15 minutes)")
