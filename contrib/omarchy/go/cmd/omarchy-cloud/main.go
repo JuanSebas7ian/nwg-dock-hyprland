@@ -6,6 +6,7 @@
 //	omarchy-cloud models | model <name|default>   local models you can pick for the agent
 //	omarchy-cloud ask <text> [--view v]            talk to the cloud agent (local model): reads at once, downloads and mounts wait for a click
 //	omarchy-cloud inventory [--force]            what is stored by type of content, signs of trouble and of waste (read-only)
+//	omarchy-cloud suggest [--view <screen>]  ready-made questions for a screen
 //	omarchy-cloud ask-state | ask-apply <id|all> | ask-discard | ask-clear
 package main
 
@@ -30,6 +31,15 @@ func newAgent() *cloud.Agent {
 
 // agentCmd handles the ask* and model commands; it returns false when cmd is not one of them.
 func agentCmd(a []string) (int, bool) {
+	if a[0] == "suggest" {
+		// suggest [--view <hint>]: the ready-made questions for a screen (no model, no state, instant)
+		if a[1] == "--view" {
+			out(cloud.M{"ok": true, "view": a[2], "suggestions": agentkit.Suggestions(cloud.Suggested, a[2])})
+		} else {
+			out(cloud.M{"ok": true, "all": cloud.Suggested})
+		}
+		return 0, true
+	}
 	limit := 30 * time.Second
 	if a[0] == "inventory" {
 		limit = 90 * time.Second

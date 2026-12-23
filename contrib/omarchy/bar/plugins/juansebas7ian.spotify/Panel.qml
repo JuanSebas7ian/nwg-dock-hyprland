@@ -132,6 +132,16 @@ Panel {
     pickFor = ""
     if (song !== "") run(["playlist-add", playlistUri, song], "Added to " + name)
   }
+  // ready-made questions for the screen you are on (from the backend: one source, tested)
+  property var suggestions: []
+  property bool suggestAgain: false
+  function loadSuggestions() {
+    if (suggestProc.running) { suggestAgain = true; return }
+    suggestAgain = false
+    suggestProc.command = [backend, "suggest", "--view", viewHint]
+    suggestProc.running = true
+  }
+  onViewHintChanged: if (opened) loadSuggestions()
   function ask(q) {
     q = String(q || "").trim()
     if (q === "" || askProc.running) return
@@ -177,6 +187,7 @@ Panel {
   implicitHeight: button.implicitHeight
 
   onOpenedChanged: if (opened) {
+    loadSuggestions()
     setupProc.running = true
     loadLists(false)
     if (!devProc.running) devProc.running = true
@@ -197,6 +208,16 @@ Panel {
           if (!r.ok) root.message = r.error || "Spotify did not accept that"
           else if (actionProc.okText !== "") { root.message = actionProc.okText; if (actionProc.okText.indexOf("playlist") >= 0 || actionProc.okText.indexOf("Added") >= 0 || actionProc.okText.indexOf("Liked") >= 0) root.loadLists(true) }
         } catch (e) { root.messageOk = false; root.message = "Spotify backend did not answer" }
+      }
+    }
+  }
+  Process {
+    id: suggestProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try { var r = JSON.parse(text); root.suggestions = r.ok ? (r.suggestions || []) : [] } catch (e) { root.suggestions = [] }
+        if (root.suggestAgain) root.loadSuggestions()
       }
     }
   }
@@ -598,6 +619,15 @@ Panel {
               foreground: root.foreground
               fontFamily: root.fontFamily
               onClicked: { root.ask(askField.text); askField.text = "" }
+            }
+          }
+          Flow {
+            visible: root.suggestions.length > 0 && !root.asking
+            width: parent.width
+            spacing: Style.space(4)
+            Repeater {
+              model: root.suggestions
+              Chip { required property var modelData; label: "✦ " + modelData.label; onClicked: root.ask(modelData.ask) }
             }
           }
           Flow {

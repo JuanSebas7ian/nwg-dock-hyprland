@@ -42,6 +42,7 @@ const usage = `usage: omarchy-spotify <command>
   taste [--force]                 what you listen to most: genre families, rising genres, top artists (cached 6 h)
   models | model <name|default>   local models you can pick for the DJ; "default" follows the shared choice
   ask <text> [--view v]           talk to the DJ (local model): plays right away, library changes wait for a click
+  suggest [--view <screen>]   ready-made questions for a screen
   ask-state | ask-apply <id|all> | ask-discard | ask-clear
   watch                           follow spotifyd's log and heal automatically (service)`
 
@@ -264,6 +265,13 @@ func (a *app) run(ctx context.Context, cmd string, args []string) int {
 			view = args[2]
 		}
 		jsonout.Print(a.agent.Ask(ctx, args[0], view))
+	case "suggest":
+		// suggest [--view <hint>]: the ready-made questions for a screen (no model, no state, instant)
+		if len(args) >= 2 && args[0] == "--view" {
+			jsonout.Print(map[string]any{"ok": true, "view": args[1], "suggestions": agentkit.Suggestions(spotify.Suggested, args[1])})
+		} else {
+			jsonout.Print(map[string]any{"ok": true, "all": spotify.Suggested})
+		}
 	case "ask-state":
 		jsonout.Print(a.agent.State(ctx))
 	case "models":

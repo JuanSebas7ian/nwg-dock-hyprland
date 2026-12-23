@@ -131,6 +131,16 @@ Panel {
     actionProc.command = cmd
     actionProc.running = true
   }
+  // ready-made questions for the screen you are on (from the backend: one source, tested)
+  property var suggestions: []
+  function loadSuggestions() {
+    if (suggestProc.running) { suggestAgain = true; return }
+    suggestAgain = false
+    suggestProc.command = [ctl, "suggest", "--view", viewHint]
+    suggestProc.running = true
+  }
+  property bool suggestAgain: false
+  onViewHintChanged: if (opened) loadSuggestions()
   function ask(q) {
     q = String(q || "").trim()
     if (q === "" || askProc.running) return
@@ -213,6 +223,7 @@ Panel {
   onOpenedChanged: {
     if (opened) {
       refresh()
+      loadSuggestions()
       if (models.length === 0 && !askStateProc.running) askStateProc.running = true
       if (tab === "icloud" && icMounted) icList()
       Qt.callLater(function() { keyCatcher.forceActiveFocus() })
@@ -246,6 +257,16 @@ Panel {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: { try { root.st = JSON.parse(text) } catch (e) {} }
+    }
+  }
+  Process {
+    id: suggestProc
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try { var r = JSON.parse(text); root.suggestions = r.ok ? (r.suggestions || []) : [] } catch (e) { root.suggestions = [] }
+        if (root.suggestAgain) root.loadSuggestions()
+      }
     }
   }
   Process {
@@ -493,6 +514,15 @@ Panel {
             foreground: root.foreground
             fontFamily: root.fontFamily
             onClicked: { root.ask(askField.text); askField.text = "" }
+          }
+        }
+        Flow {
+          visible: root.suggestions.length > 0 && !root.asking
+          width: parent.width
+          spacing: Style.space(4)
+          Repeater {
+            model: root.suggestions
+            Chip { required property var modelData; label: "✦ " + modelData.label; onClicked: root.ask(modelData.ask) }
           }
         }
         Flow {

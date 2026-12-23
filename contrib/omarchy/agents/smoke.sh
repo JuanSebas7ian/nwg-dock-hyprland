@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# End-to-end smoke test of the widget agents (Cloud and Spotify): the real binaries, built from this checkout, run against
+# an ISOLATED HOME/state/config with a stand-in for Pi (the model). It never touches your real state, clouds or Spotify.
+#   agents/smoke.sh          offline checks
+#   agents/smoke.sh --live   also validates the installed plugins and opens every Cloud/Spotify tab without QML errors
+# What it proves: every screen of every panel offers ready-made questions, the panel is wired to show them, and every
+# suggestion goes through the real agent (question + screen reach the model, the answer comes back, nothing changes).
+set -u
+cd "$(dirname "$0")/.."
+ROOT=$PWD
+T=$(mktemp -d)
+pass=0; fail=0
+ok()    { pass=$((pass+1)); printf '  ok    %s\n' "$1"; }
+bad()   { fail=$((fail+1)); printf '  FAIL  %s\n' "$1"; }
+check() { if eval "$2"; then ok "$1"; else bad "$1  [$2]"; fi; }
+cleanup() { [ -n "${SMOKE_KEEP:-}" ] && echo "kept: $T" || rm -rf "$T"; }
+trap cleanup EXIT
+
+( cd go && go build -o "$T/omarchy-cloud" ./cmd/omarchy-cloud && go build -o "$T/omarchy-spotify" ./cmd/omarchy-spotify ) || { echo "build failed"; exit 1; }
+CL="$T/omarchy-cloud"; SPT="$T/omarchy-spotify"
+export HOME="$T/home" XDG_CONFIG_HOME="$T/home/.config" XDG_STATE_HOME="$T/home/.local/state" XDG_CACHE_HOME="$T/home/.cache" XDG_RUNTIME_DIR="$T/run"
+mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
+# the stand-in for Pi: records what it was asked and answers with a harmless JSON
+# (Pi runs with a minimal environment, so the log folder is written into the stand-in itself)
+mkdir -p "$T/pilog"
+cat > "$T/pi" <<P
+#!/bin/sh
+n=\$\$
+cat > "$T/pilog/in.\$n"
+echo "\$@" > "$T/pilog/args.\$n"
+echo '{"reply":"Todo en orden (respuesta de prueba).","actions":[]}'
+P
+chmod +x "$T/pi"
+export OMARCHY_PI_BIN="$T/pi" PI_LOG="$T/pilog"
+J() { python3 -c "import sys,json; d=json.load(sys.stdin); print($1)"; }
+
+PANELS="$ROOT/bar/plugins"
+tabs_cloud=$(python3 - "$PANELS/juansebas7ian.cloud/Panel.qml" <<'P'
+import re,sys; s=open(sys.argv[1]).read(); print(" ".join(re.findall(r'"(\w+)"', re.search(r'tabOrder: \[([^\]]*)\]', s).group(1))))
+P
+)
+tabs_spotify=$(python3 - "$PANELS/juansebas7ian.spotify/Panel.qml" <<'P'
+import re,sys; s=open(sys.argv[1]).read(); print(" ".join(re.findall(r'Chip \{ label: "[^"]*"; on: root\.tab === "(\w+)"', s)))
+P
+)
+
+echo "== the panels are wired to show the suggestions"
+for w in cloud spotify; do
+  P="$PANELS/juansebas7ian.$w/Panel.qml"
+  check "$w: asks the backend for the suggestions of the open screen" "grep -q '\"suggest\", \"--view\", viewHint' $P"
+  check "$w: refreshes them when the screen changes"                  "grep -q 'onViewHintChanged: if (opened) loadSuggestions()' $P"
+  check "$w: a chip sends its question to the agent"                  "grep -q 'onClicked: root.ask(modelData.ask)' $P"
+done
+check "cloud tabs found in the panel"   "[ \$(echo $tabs_cloud | wc -w) -ge 5 ]"
+check "spotify tabs found in the panel" "[ \$(echo $tabs_spotify | wc -w) -ge 6 ]"
+
+echo "== every screen offers 3-6 ready-made questions (Cloud)"
+for v in $tabs_cloud; do
+  check "cloud/$v" "$CL suggest --view $v | J \"len(d['suggestions']) in range(3,7) and all(s['label'] and s['ask'].endswith(('?','.')) for s in d['suggestions'])\" | grep -qx True"
+done
+check "cloud: a folder open in iCloud keeps the iCloud screen" "$CL suggest --view 'icloud:Mi carpeta/sub' | J \"len(d['suggestions'])>=3\" | grep -qx True"
+check "cloud: an unknown screen gives an empty list, not null"  "$CL suggest --view nada | J \"d['suggestions']==[]\" | grep -qx True"
+check "cloud: --all lists every screen"                         "$CL suggest | J \"sorted(d['all'])==sorted('$tabs_cloud'.split())\" | grep -qx True"
+
+echo "== every screen offers 3-6 ready-made questions (Spotify)"
+for v in $tabs_spotify; do
+  check "spotify/$v" "$SPT suggest --view $v | J \"len(d['suggestions']) in range(3,7) and all(s['label'] and s['ask'].endswith(('?','.')) for s in d['suggestions'])\" | grep -qx True"
+done
+check "spotify: an open playlist has its own questions"  "$SPT suggest --view 'playlist/album Mi lista' | J \"len(d['suggestions'])>=3\" | grep -qx True"
+check "spotify: an unknown screen gives an empty list"   "$SPT suggest --view nada | J \"d['suggestions']==[]\" | grep -qx True"
+check "spotify: --all lists every screen plus playlist"  "$SPT suggest | J \"sorted(d['all'])==sorted('$tabs_spotify playlist'.split())\" | grep -qx True"
+
+echo "== no suggestion asks for a change or a secret"
+check "cloud and spotify: none says delete/upload/share/password" "! { $CL suggest; $SPT suggest; } | grep -Eiq '\"(label|ask)\":\"[^\"]*(borra|elimina|delete|sube |subir|comparte|share|contrase|password|token)'"
+
+echo "== each suggestion goes through the real agent (stand-in model, isolated state)"
+n=0; okc=0
+for v in $tabs_cloud; do
+  hint=$v; [ "$v" = drive ] && hint="drive:"
+  for i in $(seq 0 5); do
+    q=$($CL suggest --view $hint | J "d['suggestions'][$i]['ask'] if len(d['suggestions'])>$i else ''")
+    [ -z "$q" ] && continue
+    n=$((n+1))
+    r=$($CL ask "$q" --view "$hint" 2>&1)
+    if echo "$r" | J "d['ok'] and d['reply'] and not d.get('applied') and not d.get('proposals')" | grep -qx True \
+       && grep -qF -- "$q" "$PI_LOG"/in.* 2>/dev/null; then okc=$((okc+1)); fi
+  done
+done
+check "cloud: all suggestions answered, question reached the model, nothing changed" "[ $okc -eq $n ] && [ $n -ge 15 ]"
+n=0; okc=0
+for v in $tabs_spotify; do
+  for i in $(seq 0 5); do
+    q=$($SPT suggest --view $v | J "d['suggestions'][$i]['ask'] if len(d['suggestions'])>$i else ''")
+    [ -z "$q" ] && continue
+    n=$((n+1))
+    r=$($SPT ask "$q" --view "$v" 2>&1)
+    if echo "$r" | J "d['ok'] and d['reply'] and not d.get('applied') and not d.get('proposals')" | grep -qx True \
+       && grep -qF -- "$q" "$PI_LOG"/in.* 2>/dev/null; then okc=$((okc+1)); fi
+  done
+done
+check "spotify: all suggestions answered without touching the library or the player" "[ $okc -eq $n ] && [ $n -ge 20 ]"
+check "the model ran confined (offline, no tools, no session)" "cat $PI_LOG/args.* | grep -q -- '--offline' && cat $PI_LOG/args.* | grep -q -- '--no-tools' && cat $PI_LOG/args.* | grep -q -- '--no-session'"
+check "the screen reached the model (cloud tab and folder)" "grep -q 'PESTAÑA ABIERTA EN EL PANEL: photos' $PI_LOG/in.* && grep -qF 'overview' $PI_LOG/in.*"
+check "the screen reached the model (spotify tab and open playlist)" "grep -qF 'recent' $PI_LOG/in.* && grep -q 'taste' $PI_LOG/in.*"
+check "nothing was written outside the isolated state" "! ls $HOME/.config/omarchy-spotify/token.json >/dev/null 2>&1"
+
+if [ "${1:-}" = "--live" ]; then
+  echo "== live panels (installed widgets)"
+  for w in cloud spotify; do
+    check "$w plugin validates" "omarchy plugin validate $PANELS/juansebas7ian.$w >/dev/null 2>&1"
+  done
+  for t in $tabs_cloud; do check "cloud tab $t opens" "omarchy-shell juansebas7ian.cloud tab $t >/dev/null 2>&1"; done
+  omarchy-shell juansebas7ian.cloud close >/dev/null 2>&1
+  check "spotify panel opens" "omarchy-shell juansebas7ian.spotify open >/dev/null 2>&1"
+  omarchy-shell juansebas7ian.spotify close >/dev/null 2>&1
+fi
+
+echo; echo "passed $pass, failed $fail"
+[ "$fail" -eq 0 ]

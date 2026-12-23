@@ -29,3 +29,13 @@ Config: `~/.config/omarchy-agents/config.json` (`model.{url,name,timeout,runner}
 4. Hard caps in code, not in the prompt; every decision is audited; prose instead of JSON is shown and does nothing.
 
 Widgets done: **Spotify** (`internal/spotify/agent.go`, `taste.go`; skills `spotify-dj`, `generos-y-recomendaciones`) and **Cloud** (`internal/cloud/agent.go`, `inventory.go`, `doctor.go`, `content.go`; skills `nube-archivos`, `nube-inventario-seguridad`, `nube-cuentas-diagnostico`, `nube-busqueda-respuestas`: search/list/refresh at once, offline copies and mounts only by click, no delete/move/upload/sign-in at all).
+
+## Suggested questions per screen
+
+Every widget screen with an Ask field offers 3-6 ready-made questions as chips (`✦ label`), the same idea as the study
+widget's starters. They live in Go (`internal/<widget>/suggest.go`, type `agentkit.Set`), the panel asks
+`omarchy-<widget> suggest --view <screen>` whenever the screen changes, and a click sends the full question through the
+same agent and guardrails as typing it. `Set.Check` (run by each widget's tests) rejects missing screens, too few/many,
+duplicates, long labels, questions that are not sentences, and any that push a change or a secret (delete, upload, share,
+passwords, tokens). Add a screen to the panel = add its suggestions, or the tests (and `agents/smoke.sh`) fail.
+Smoke test (real binaries, isolated state, stand-in for Pi): `contrib/omarchy/agents/smoke.sh [--live]`.
