@@ -206,9 +206,40 @@ func playBody(req PlayRequest) (map[string]any, error) {
 	return body, nil
 }
 
+// inAlbum puts a loose song inside its own album. spotifyd cannot start a song that comes without a list (Spotify
+// answers 403 "Restriction violated" and spotifyd logs "context is not available"), but it plays the same song
+// inside an album or playlist. If the lookup fails the request goes out unchanged.
+func (p *Player) inAlbum(ctx context.Context, req PlayRequest) PlayRequest {
+	if req.Context != "" || req.Track == "" {
+		return req
+	}
+	kind, id, ok := ParseURI(req.Track)
+	if !ok || kind != "track" {
+		return req
+	}
+	var t struct {
+		Album struct {
+			URI string `json:"uri"`
+			ID  string `json:"id"`
+		} `json:"album"`
+	}
+	if err := p.API.Do(ctx, http.MethodGet, "/tracks/"+id, nil, nil, &t); err != nil {
+		return req
+	}
+	uri := t.Album.URI
+	if uri == "" && t.Album.ID != "" {
+		uri = "spotify:album:" + t.Album.ID
+	}
+	if k, _, ok := ParseURI(uri); ok && k == "album" {
+		req.Context = uri
+	}
+	return req
+}
+
 // Play starts req on this PC and waits until Spotify reports it playing there.
 // An empty request resumes whatever is loaded.
 func (p *Player) Play(ctx context.Context, req PlayRequest) error {
+	req = p.inAlbum(ctx, req)
 	body, err := playBody(req)
 	if err != nil {
 		return err

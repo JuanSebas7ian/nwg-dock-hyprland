@@ -755,3 +755,70 @@ func TestWatchMakesOneHealPerBurst(t *testing.T) {
 		t.Fatalf("restarted %d times", len(sys.restarted))
 	}
 }
+
+// spotifyd cannot start a loose song (403 "Restriction violated"); the same song inside its album works.
+func TestLooseSongIsPlayedInsideItsAlbum(t *testing.T) {
+	f := newFake(t)
+	f.json("GET /me/player/devices", 200, devicesBody("Omarchy"))
+	f.json("GET /tracks/03YdcJcROMngj6U4VPr1X4", 200, map[string]any{"uri": trackA, "album": map[string]any{"uri": albumX}})
+	f.json("PUT /me/player/play", 204, nil)
+	f.json("GET /me/player", 200, playerBody(true, "Omarchy", trackA, albumX, 10))
+	if err := f.player(&fakeSys{}).Play(ctx, PlayRequest{Track: trackA}); err != nil {
+		t.Fatal(err)
+	}
+	if b := f.lastBody("PUT /me/player/play"); b != `{"context_uri":"`+albumX+`","offset":{"uri":"`+trackA+`"}}` {
+		t.Fatalf("play body %s", b)
+	}
+}
+
+func TestLooseSongFallsBackWhenTheAlbumLookupFails(t *testing.T) {
+	f := newFake(t)
+	f.json("GET /me/player/devices", 200, devicesBody("Omarchy"))
+	f.json("GET /tracks/03YdcJcROMngj6U4VPr1X4", 500, map[string]any{"error": map[string]any{"status": 500}})
+	f.json("PUT /me/player/play", 204, nil)
+	f.json("GET /me/player", 200, playerBody(true, "Omarchy", trackA, "", 10))
+	if err := f.player(&fakeSys{}).Play(ctx, PlayRequest{Track: trackA}); err != nil {
+		t.Fatal(err)
+	}
+	if b := f.lastBody("PUT /me/player/play"); b != `{"uris":["`+trackA+`"]}` {
+		t.Fatalf("play body %s", b)
+	}
+}
+
+func TestSongWithItsOwnListIsNotLookedUp(t *testing.T) {
+	f := newFake(t)
+	f.json("GET /me/player/devices", 200, devicesBody("Omarchy"))
+	f.json("PUT /me/player/play", 204, nil)
+	f.json("GET /me/player", 200, playerBody(true, "Omarchy", trackA, plOther, 10))
+	if err := f.player(&fakeSys{}).Play(ctx, PlayRequest{Context: plOther, Track: trackA}); err != nil {
+		t.Fatal(err)
+	}
+	if f.count("GET /tracks/03YdcJcROMngj6U4VPr1X4") != 0 {
+		t.Fatalf("looked up a song that already had its list: %v", f.calls)
+	}
+}
+
+func TestEpisodesAndOddAlbumAnswersAreLeftAlone(t *testing.T) {
+	const ep = "spotify:episode:4rOoJ6Egrf8K2IrywzwOMk"
+	f := newFake(t)
+	f.json("GET /me/player/devices", 200, devicesBody("Omarchy"))
+	f.json("PUT /me/player/play", 204, nil)
+	f.json("GET /me/player", 200, playerBody(true, "Omarchy", ep, "", 10))
+	if err := f.player(&fakeSys{}).Play(ctx, PlayRequest{Track: ep}); err != nil {
+		t.Fatal(err)
+	}
+	if b := f.lastBody("PUT /me/player/play"); b != `{"uris":["`+ep+`"]}` || f.count("GET /tracks/4rOoJ6Egrf8K2IrywzwOMk") != 0 {
+		t.Fatalf("episode body %s, calls %v", b, f.calls)
+	}
+	g := newFake(t)
+	g.json("GET /me/player/devices", 200, devicesBody("Omarchy"))
+	g.json("GET /tracks/03YdcJcROMngj6U4VPr1X4", 200, map[string]any{"album": map[string]any{"uri": plOther}}) // not an album
+	g.json("PUT /me/player/play", 204, nil)
+	g.json("GET /me/player", 200, playerBody(true, "Omarchy", trackA, "", 10))
+	if err := g.player(&fakeSys{}).Play(ctx, PlayRequest{Track: trackA}); err != nil {
+		t.Fatal(err)
+	}
+	if b := g.lastBody("PUT /me/player/play"); b != `{"uris":["`+trackA+`"]}` {
+		t.Fatalf("body %s", b)
+	}
+}
