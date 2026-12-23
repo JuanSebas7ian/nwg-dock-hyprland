@@ -481,7 +481,7 @@ Panel {
             id: askField
             Layout.fillWidth: true
             foreground: root.foreground
-            placeholderText: "✦ Ask: «¿cómo voy de espacio?», «busca mi contrato», «deja offline Tesis»"
+            placeholderText: "✦ Ask anything: «¿cuánto pago de arriendo?», «¿qué dice mi contrato?», «busca mi recibo de luz»"
             enabled: !root.asking
             onAccepted: { root.ask(text); text = "" }
             Keys.onEscapePressed: keyCatcher.forceActiveFocus()

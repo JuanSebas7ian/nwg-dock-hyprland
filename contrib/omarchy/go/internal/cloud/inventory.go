@@ -392,7 +392,11 @@ func (g *Agent) Inventory(force bool) Inventory {
 }
 
 // Summary is what the model reads: the findings (always all the serious ones), the mix of content, the hints.
-func (inv Inventory) Summary(now time.Time) string {
+func (inv Inventory) Summary(now time.Time) string { return inv.SummaryWith(now, nil) }
+
+// SummaryWith is Summary where each flagged file also gets a short code (F…), so the agent can read or list it
+// without ever writing a path.
+func (inv Inventory) SummaryWith(now time.Time, rf *refs) string {
 	var b strings.Builder
 	age := now.Sub(time.Unix(inv.At, 0)).Round(time.Hour)
 	fmt.Fprintf(&b, "INVENTARIO (hace %s; %s):\n", age, inv.Scanner)
@@ -414,6 +418,9 @@ func (inv Inventory) Summary(now time.Time) string {
 			loc := f.Root
 			if f.Rel != "" {
 				loc += "/" + agentkit.Clean(f.Rel, 70)
+				if rf != nil {
+					loc = rf.file(item{Root: f.Root, Rel: f.Rel}) + " «" + agentkit.Clean(filepath.Base(f.Rel), 50) + "» en " + f.Root
+				}
 			}
 			fmt.Fprintf(&b, "    [%s] %s en %s: %s\n", f.Level, f.Kind, loc, agentkit.Clean(f.Detail, 120))
 		}

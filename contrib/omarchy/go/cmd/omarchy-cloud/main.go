@@ -24,7 +24,7 @@ import (
 func newAgent() *cloud.Agent {
 	cfg := agentkit.Load()
 	return cloud.NewAgent(cfg.Widget("cloud"), cfg.Model, agentkit.StateDir("cloud"),
-		strings.TrimSpace(agentkit.Brief("nube-archivos")+"\n\n"+agentkit.Brief("nube-inventario-seguridad")+"\n\n"+agentkit.Brief("nube-cuentas-diagnostico")),
+		strings.TrimSpace(agentkit.Brief("nube-archivos")+"\n\n"+agentkit.Brief("nube-inventario-seguridad")+"\n\n"+agentkit.Brief("nube-cuentas-diagnostico")+"\n\n"+agentkit.Brief("nube-busqueda-respuestas")),
 		func(ctx context.Context) agentkit.Choice { return agentkit.Pick(ctx, agentkit.Load(), "cloud") })
 }
 

@@ -170,7 +170,25 @@ func mediaKind(name string) string {
 	return ""
 }
 
+// junkPath: names that look like media but are not what Google Photos wants. macOS leaves "._name.png" stubs of a few
+// hundred bytes (and a __MACOSX folder) inside zip files; a single one of them makes Google refuse the whole batch,
+// and the same batch is then retried forever. Hidden files and folders are skipped for local sources already.
+func junkPath(rel string) bool {
+	for _, part := range strings.Split(rel, "/") {
+		if strings.HasPrefix(part, ".") || part == "__MACOSX" {
+			return true
+		}
+	}
+	return false
+}
+
+// minModBytes: ".mod" is also a Fortran/Go module file; a camcorder MOD video is never this small.
+const minModBytes = 100 << 10
+
 func acceptable(name string, size int64) bool {
+	if strings.HasSuffix(strings.ToLower(name), ".mod") && size < minModBytes {
+		return false
+	}
 	switch mediaKind(name) {
 	case "photo":
 		return size > 0 && size <= photoMax
@@ -317,7 +335,7 @@ func scanLocal(s Source) []file {
 			return
 		}
 		rel, _ := filepath.Rel(root, p)
-		if acceptable(name, st.Size()) && !excluded(s, rel) {
+		if acceptable(name, st.Size()) && !junkPath(rel) && !excluded(s, rel) {
 			out = append(out, file{rel, st.Size()})
 		}
 	}
@@ -385,7 +403,7 @@ func scanRemote(s Source, rescanHours float64, force bool) ([]file, error) {
 	}
 	files := []file{}
 	for _, e := range items {
-		if acceptable(e.Name, e.Size) && !excluded(s, e.Path) {
+		if acceptable(e.Name, e.Size) && !junkPath(e.Path) && !excluded(s, e.Path) {
 			files = append(files, file{e.Path, e.Size})
 		}
 	}

@@ -28,4 +28,4 @@ Config: `~/.config/omarchy-agents/config.json` (`model.{url,name,timeout,runner}
 3. What the request itself says wins over the model ("no reproduzcas" turns playback into an offer).
 4. Hard caps in code, not in the prompt; every decision is audited; prose instead of JSON is shown and does nothing.
 
-Widgets done: **Spotify** (`internal/spotify/agent.go`, `taste.go`; skills `spotify-dj`, `generos-y-recomendaciones`) and **Cloud** (`internal/cloud/agent.go`, `inventory.go`, `doctor.go`; skills `nube-archivos`, `nube-inventario-seguridad`, `nube-cuentas-diagnostico`: search/list/refresh at once, offline copies and mounts only by click, no delete/move/upload/sign-in at all).
+Widgets done: **Spotify** (`internal/spotify/agent.go`, `taste.go`; skills `spotify-dj`, `generos-y-recomendaciones`) and **Cloud** (`internal/cloud/agent.go`, `inventory.go`, `doctor.go`, `content.go`; skills `nube-archivos`, `nube-inventario-seguridad`, `nube-cuentas-diagnostico`, `nube-busqueda-respuestas`: search/list/refresh at once, offline copies and mounts only by click, no delete/move/upload/sign-in at all).

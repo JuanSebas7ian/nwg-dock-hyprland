@@ -55,7 +55,7 @@ func newFx(t *testing.T, script ...string) *fx {
 		Roots: []Root{
 			mk("drive", "Google Drive", "rclone-gdrive.service", "Trabajo/contrato arriendo 2026.pdf", "Trabajo/notas.txt", "Fotos/playa.jpg"),
 			mk("icloud", "iCloud Drive", "rclone-icloud.service", "Tesis/capitulo1.docx", "Tesis/capitulo2.docx", "Recibos/luz.pdf", "Recibos/agua.pdf", "Recibos/gas.pdf", "Recibos/internet.pdf"),
-			mk("dropbox", "Dropbox", "", "reparar-windows/1-reparar-disco.bat"),
+			mk("dropbox", "Dropbox", "", "utiles/script-demo.bat"),
 		},
 		Dir: t.TempDir(), Cfg: agentkit.Config{}.Widget("cloud"),
 		Now:    func() time.Time { return x.now },
@@ -305,13 +305,13 @@ func TestHardCaps(t *testing.T) {
 }
 
 func TestLookupLoopIsBounded(t *testing.T) {
-	loop := `{"reply":"","actions":[{"type":"search","query":"a"},{"type":"search","query":"b"},{"type":"search","query":"c"}]}`
-	x := newFx(t, loop, loop, loop, loop, loop)
+	loop := `{"reply":"","actions":[{"type":"search","query":"a"},{"type":"search","query":"b"},{"type":"search","query":"c"},{"type":"search","query":"d"}]}`
+	x := newFx(t, loop, loop, loop, loop, loop, loop)
 	a := ask(x, "busca todo")
 	if x.calls != maxRounds+1 {
 		t.Fatalf("model called %d times", x.calls)
 	}
-	if len(a.Searched) != maxRounds*maxLookups || !strings.Contains(strings.Join(a.Dropped, "|"), "too many lookups") || !strings.Contains(strings.Join(a.Dropped, "|"), "more than 2 lookups") {
+	if len(a.Searched) != maxRounds*maxLookups || !strings.Contains(strings.Join(a.Dropped, "|"), "too many lookups") || !strings.Contains(strings.Join(a.Dropped, "|"), "more than 3 lookups") {
 		t.Fatalf("%+v", a)
 	}
 }

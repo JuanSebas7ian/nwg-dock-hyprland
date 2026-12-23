@@ -232,3 +232,43 @@ func TestHelpers(t *testing.T) {
 		t.Fatal("acceptable")
 	}
 }
+
+func TestMacStubsAndCodeModulesAreNotMedia(t *testing.T) {
+	for _, rel := range []string{"a/__MACOSX/._logo.png", "a/._logo.png", "x/.obsidian/img/w.png", "__MACOSX/b.png"} {
+		if !junkPath(rel) {
+			t.Errorf("%s must be skipped", rel)
+		}
+	}
+	for _, rel := range []string{"Fotos/2024/IMG_0001.jpg", "a/b/foto.png", "Viaje.2024/x.jpg"} {
+		if junkPath(rel) {
+			t.Errorf("%s is an ordinary photo", rel)
+		}
+	}
+	if acceptable("mod.mod", 412) || acceptable("MOD.MOD", 50<<10) || !acceptable("MOV001.MOD", 30<<20) {
+		t.Fatal("a tiny .mod is a code module, a big one is a camcorder video")
+	}
+}
+
+func TestMacStubsNeverReachGoogleFromDriveOrFolders(t *testing.T) {
+	b := newBox(t)
+	b.put(filepath.Join(b.drive, "Fotos", "ok.jpg"))
+	b.put(filepath.Join(b.drive, "Zip", "__MACOSX", "stub.png"))
+	b.put(filepath.Join(b.drive, "Zip", "._stub2.png"))
+	b.put(filepath.Join(b.drive, "Zip", "mod.mod"))
+	b.put(filepath.Join(b.gf, "Viaje", "__MACOSX", "stub3.png"))
+	b.put(filepath.Join(b.gf, "Viaje", "foto.jpg"))
+	b.sync("run")
+	if got := b.album("Drive · Fotos"); len(got) != 1 {
+		t.Fatalf("the normal photo goes up: %v", got)
+	}
+	for _, a := range []string{"Drive · Zip", "GoogleFotos", "Viaje"} {
+		for _, n := range b.album(a) {
+			if strings.Contains(n, "stub") || strings.Contains(n, "mod") {
+				t.Fatalf("%s reached %s", n, a)
+			}
+		}
+	}
+	if got := b.album("Viaje"); len(got) != 1 {
+		t.Fatalf("the normal folder photo goes up, the stub does not: %v", got)
+	}
+}
