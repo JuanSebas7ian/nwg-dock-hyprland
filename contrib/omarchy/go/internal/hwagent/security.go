@@ -23,6 +23,7 @@ type Finding struct {
 	Evidence string `json:"evidence"`
 	Fix      string `json:"fix"`
 	Accepted bool   `json:"accepted,omitempty"`
+	Auto     bool   `json:"auto,omitempty"` // the autopilot fixes this one by itself (no root, reversible)
 }
 
 type SecReport struct {
@@ -339,6 +340,7 @@ func (s Security) Scan(deep bool) SecReport {
 	verdict := "clean"
 	for i := range f {
 		f[i].Code = fmt.Sprintf("H%d", i+1)
+		f[i].Auto = AutoFixable(f[i].Key)
 		switch f[i].Level {
 		case "critical", "high":
 			verdict = "risk"

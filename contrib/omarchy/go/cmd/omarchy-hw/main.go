@@ -149,11 +149,18 @@ func main() {
 			out(M{"ok": false, "error": "ask needs text"})
 			os.Exit(2)
 		}
-		view := ""
-		if a[2] == "--view" {
-			view = a[3]
+		view, alerts := "", ""
+		for i := 2; i+1 < len(a); i += 2 {
+			switch a[i] {
+			case "--view":
+				view = a[i+1]
+			case "--alerts":
+				alerts = a[i+1]
+			}
 		}
-		out(newAgent().Ask(ctx, a[1], view))
+		ag := newAgent()
+		ag.Alerts = hwagent.ParseAlerts(alerts)
+		out(ag.Ask(ctx, a[1], view))
 	case "ask-state", "models":
 		out(newAgent().State(ctx))
 	case "model":

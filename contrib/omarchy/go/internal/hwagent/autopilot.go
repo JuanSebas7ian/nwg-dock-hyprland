@@ -466,3 +466,15 @@ func (s AutopilotState) Text(now time.Time) string {
 	}
 	return b.String()
 }
+
+// AutoFixable says whether the autopilot is able to fix a finding by itself: only a credentials file that others can
+// read, and a failed user service that is not on the deny list. Everything else needs root, the BIOS or a decision.
+func AutoFixable(key string) bool {
+	if strings.HasPrefix(key, "perm-") {
+		return true
+	}
+	if u := strings.TrimPrefix(key, "failed-user-"); u != key {
+		return unitRe.MatchString(u) && !restartDeny.MatchString(u)
+	}
+	return false
+}

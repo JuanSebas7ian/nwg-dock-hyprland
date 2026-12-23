@@ -12,7 +12,7 @@ var Suggested = agentkit.Set{
 		agentkit.S("My full specs", "¿Cuáles son las especificaciones completas de mi PC?"),
 		agentkit.S("Security verdict", "¿Cómo está la seguridad de mi equipo? Menciona primero lo más grave."),
 		agentkit.S("Updates waiting?", "¿Hay actualizaciones de drivers o firmware pendientes y cuáles son delicadas?"),
-		agentkit.S("Any alert today?", "¿Hay alguna alerta de temperatura, espacio o baterías que deba atender hoy?"),
+		agentkit.S("Why is there an alert?", "¿Por qué hay alertas en el panel? Explícame cada una, la más grave primero, y dime cuáles se arreglan solas y cuáles debo arreglar yo."),
 	},
 	"cpu": {
 		agentkit.S("Which CPU?", "¿Qué CPU tengo, cuántos núcleos e hilos y a qué frecuencia máxima llega?"),
@@ -53,7 +53,7 @@ var Suggested = agentkit.Set{
 	"security": {
 		agentkit.S("Full verdict", "Dame un veredicto completo de seguridad de mi equipo con lo más grave primero."),
 		agentkit.S("Deep scan", "Haz una revisión profunda de seguridad, incluida la integridad de los paquetes críticos."),
-		agentkit.S("Explain each finding", "Explícame cada hallazgo de seguridad y cómo se corrige."),
+		agentkit.S("What can be fixed?", "Explícame cada hallazgo de seguridad: cuáles arregla el piloto automático solo y cuáles debo arreglar yo, y cómo."),
 		agentkit.S("Accepted risks", "¿Qué riesgos tengo aceptados y siguen siendo razonables?"),
 		agentkit.S("Firmware security", "¿Cómo está la seguridad del firmware: Secure Boot, TPM y mitigaciones de la CPU?"),
 		agentkit.S("What did autopilot do?", "¿Qué ha arreglado el piloto automático por su cuenta y qué me sugiere hacer?"),

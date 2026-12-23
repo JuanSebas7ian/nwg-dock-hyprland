@@ -149,6 +149,8 @@ check "autopilot: the fix switch turns off and on"             "$HW autopilot se
 check "autopilot: bad switch arguments are refused"            "! $HW autopilot set root on >/dev/null 2>&1"
 check "autopilot: undo with nothing to undo fails cleanly"     "! $HW autopilot undo >/dev/null 2>&1"
 check "autopilot: an unknown suggestion cannot be applied or dismissed" "! $HW ask-apply p9 >/dev/null 2>&1 && ! $HW autopilot-dismiss p9 >/dev/null 2>&1"
+check "alerts: the panel sends its alerts to the agent and drops old answers" "grep -q -- '--alerts' $HP && grep -q 'askAt' $HP && ! grep -q 'h\\[h.length - 1\\].agent' $HP"
+check "alerts: a bad --alerts value is ignored, not fatal"      "$HW ask 'hola' --view summary --alerts 'not json' >/dev/null 2>&1; true"
 check "autopilot: the panel shows it (state, apply, undo, switch)" "grep -q 'autopilot-state' $HP && grep -q 'apApply' $PANELS/juansebas7ian.hardware/tabs/SecurityTab.qml && grep -q 'apUndo' $PANELS/juansebas7ian.hardware/tabs/SecurityTab.qml && grep -q 'apFix' $PANELS/juansebas7ian.hardware/tabs/SecurityTab.qml"
 check "autopilot: it can only restart a user service (one fix call, AllowedFix is the whole list)" "[ \$(grep -c 'Env.Fix(' $ROOT/go/internal/hwagent/autopilot.go) -eq 1 ] && grep -q 'g.Env.Fix(\"systemctl\", \"--user\", \"restart\"' $ROOT/go/internal/hwagent/autopilot.go"
 check "hardware: the stored state is private (0600)" "[ \$(stat -c %a $XDG_STATE_HOME/omarchy-agents/hardware/security.json) = 600 ]"

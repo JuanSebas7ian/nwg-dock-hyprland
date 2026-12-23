@@ -95,6 +95,7 @@ Panel {
   property var askProps: []
   property var askDropped: []
   property bool asking: false
+  property double askAt: 0
   property string askNote: ""
   property var models: []
   property string modelName: ""
@@ -114,7 +115,8 @@ Panel {
     if (q === "" || askProc.running) return
     asking = true
     askNote = ""
-    askProc.command = [ctl, "ask", q, "--view", tab]
+    askAt = Date.now()
+    askProc.command = [ctl, "ask", q, "--view", tab, "--alerts", JSON.stringify(alerts.slice(0, 12))]
     askProc.running = true
   }
   function askApply(id) {
@@ -272,11 +274,20 @@ Panel {
     sendView()
     if (opened) {
       loadSuggestions()
-      if (models.length === 0 && !askStateProc.running) askStateProc.running = true
+      // proposals live 15 minutes: never show an old answer or an old Apply button
+      if (askAt > 0 && Date.now() - askAt > 15 * 60 * 1000) { askReply = ""; askProps = []; askApplied = []; askDropped = [] }
+      if (!askStateProc.running) askStateProc.running = true
       if (!sec && !secProc.running) scanSecurity(false)
       loadAutopilot()
       Qt.callLater(function() { keyCatcher.forceActiveFocus() })
     } else message = ""
+  }
+  // an answer with proposals is dropped from the screen when they expire
+  Timer {
+    interval: 60000
+    running: root.askProps.length > 0
+    repeat: true
+    onTriggered: if (root.askAt > 0 && Date.now() - root.askAt > 15 * 60 * 1000) { root.askProps = []; root.askReply = "" }
   }
   onTabChanged: {
     sendView(); message = ""; loadTab()
@@ -353,7 +364,6 @@ Panel {
           root.askProps = r.proposals || []
           root.applyAgentState(r)
           var h = r.history || []
-          if (root.askReply === "" && h.length > 0) root.askReply = h[h.length - 1].agent
         } catch (e) {}
       }
     }
