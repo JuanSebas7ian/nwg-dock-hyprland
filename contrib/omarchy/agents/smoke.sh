@@ -387,5 +387,13 @@ check "spotify: Up/Down/Enter/Left work in the list and Esc goes back before clo
 check "spotify: the row shows what is playing and what is starting" "grep -q 'isPlaying' $SP && grep -q 'isPending' $SP && grep -q 'starting…' $SP"
 check "spotify: row buttons are always reachable on the hovered or selected row and are 28 px targets" "grep -q 'readonly property bool hot' $SP && grep -q 'width: Style.space(28)' $SP"
 
+echo "== Spotify lyrics: off until turned on, nothing asked while off"
+check "spotify: lyrics start off"                         "$SPT lyrics-status | J \"d['enabled']==False\" | grep -qx True"
+check "spotify: a lyrics request while off answers enabled:false and finds nothing" "$SPT lyrics --title Echo --artist Nadie | J \"d['lyrics']['enabled']==False and d['lyrics']['found']==False\" | grep -qx True"
+check "spotify: lyrics-enable only accepts on/off"        "! $SPT lyrics-enable maybe >/dev/null 2>&1"
+check "spotify: lyrics can be turned on and off again"    "$SPT lyrics-enable on | J \"d['enabled']\" | grep -qx True && $SPT lyrics-status | J \"d['enabled']\" | grep -qx True && $SPT lyrics-enable off | J \"d['enabled']==False\" | grep -qx True"
+check "spotify: the panel has a Lyrics tab that waits for your consent" "grep -q 'label: \"Lyrics\"' $SP && grep -q 'Turn on lyrics' $SP && grep -q 'lyrics-enable' $SP"
+check "spotify: the DJ skill for lyrics exists with its brief" "grep -q 'agent-brief' $REAL_HOME/.agents/kb/Skills/letras-canciones/SKILL.md"
+
 echo; echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ]

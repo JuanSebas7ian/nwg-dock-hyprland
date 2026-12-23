@@ -39,6 +39,8 @@ const usage = `usage: omarchy-spotify <command>
   playlist-create <name>
   remember <uri>                  last song seen (cold start)
   heal                            fix playback now if spotifyd broke
+  lyrics --title T --artist A [--album B] [--seconds N]   lyrics of a song (only when turned on)
+  lyrics-enable on|off | lyrics-status                      turn lyrics on/off (they ask lrclib.net which song plays)
   taste [--force]                 what you listen to most: genre families, rising genres, top artists (cached 6 h)
   models | model <name|default>   local models you can pick for the DJ; "default" follows the shared choice
   ask <text> [--view v]           talk to the DJ (local model): plays right away, library changes wait for a click
@@ -54,6 +56,7 @@ type app struct {
 	last    spotify.LastURI
 	spdConf string
 	agent   *spotify.Agent
+	lyrics  *spotify.LyricsStore
 }
 
 func newApp() *app {
@@ -74,8 +77,11 @@ func newApp() *app {
 	player := &spotify.Player{API: api, Sys: sys, Device: "Omarchy", Unit: "spotifyd.service"}
 	cfg := agentkit.Load()
 	ag := &spotify.Agent{Cat: nil, Pick: func(ctx context.Context) agentkit.Choice { return agentkit.Pick(ctx, agentkit.Load(), "spotify") }, Player: player, Model: cfg.Model, Cfg: cfg.Widget("spotify"), Dir: agentkit.StateDir("spotify"),
-		Last: spotify.LastURI(filepath.Join(barCache, "last-uri")), TasteFile: filepath.Join(barCache, "taste.json"), Brief: strings.TrimSpace(agentkit.Brief("spotify-dj") + "\n\n" + agentkit.Brief("generos-y-recomendaciones"))}
+		Last: spotify.LastURI(filepath.Join(barCache, "last-uri")), TasteFile: filepath.Join(barCache, "taste.json"), Brief: strings.TrimSpace(agentkit.Brief("spotify-dj") + "\n\n" + agentkit.Brief("generos-y-recomendaciones") + "\n\n" + agentkit.Brief("letras-canciones"))}
+	lyr := &spotify.LyricsStore{ConfigFile: filepath.Join(home, ".config", "omarchy-spotify", "lyrics.json"), CacheDir: filepath.Join(barCache, "lyrics")}
+	ag.Lyrics = lyr
 	a := &app{
+		lyrics:  lyr,
 		catalog: &spotify.Catalog{API: api, CacheFile: filepath.Join(barCache, "library.json")},
 		player:  player,
 		healer: &spotify.Healer{Player: player, Sys: sys, CacheDir: filepath.Join(cache, "spotifyd"),
@@ -134,6 +140,36 @@ func (a *app) run(ctx context.Context, cmd string, args []string) int {
 			return 1
 		}
 		jsonout.Print(map[string]any{"ok": true, "uri": args[0], "tracks": tracks})
+	case "lyrics-status":
+		jsonout.Print(map[string]any{"ok": true, "enabled": a.lyrics.Enabled()})
+	case "lyrics-enable":
+		if len(args) != 1 || (args[0] != "on" && args[0] != "off") {
+			return fail(errors.New("lyrics-enable needs on or off"))
+		}
+		if err := a.lyrics.SetEnabled(args[0] == "on"); err != nil {
+			return fail(err)
+		}
+		jsonout.Print(map[string]any{"ok": true, "enabled": args[0] == "on"})
+	case "lyrics":
+		q := spotify.LyricQuery{}
+		for i := 0; i+1 < len(args); i += 2 {
+			switch args[i] {
+			case "--title":
+				q.Title = args[i+1]
+			case "--artist":
+				q.Artist = args[i+1]
+			case "--album":
+				q.Album = args[i+1]
+			case "--seconds":
+				q.DurationSec, _ = strconv.Atoi(args[i+1])
+			}
+		}
+		l, err := a.lyrics.Get(ctx, q)
+		if err != nil {
+			jsonout.Print(map[string]any{"ok": false, "enabled": l.Enabled, "error": err.Error(), "lines": []any{}})
+			return 1
+		}
+		jsonout.Print(map[string]any{"ok": true, "lyrics": l})
 	case "search":
 		if len(args) < 1 {
 			return fail(errors.New("search needs text"))

@@ -164,7 +164,8 @@ func playerBody(playing bool, device, track, ctx string, progress int) map[strin
 		id = "other" + device
 	}
 	b := map[string]any{"is_playing": playing, "progress_ms": progress,
-		"device": map[string]any{"id": id, "name": device}, "item": map[string]any{"uri": track, "name": "Echo"}}
+		"device": map[string]any{"id": id, "name": device}, "item": map[string]any{"uri": track, "name": "Echo", "duration_ms": 200000,
+			"artists": []any{map[string]any{"name": "A"}, map[string]any{"name": "B"}}, "album": map[string]any{"name": "Alb"}}}
 	if ctx != "" {
 		b["context"] = map[string]any{"uri": ctx}
 	}

@@ -274,8 +274,8 @@ func libraryFake(t *testing.T) *fakeSpotify {
 	f.json("GET /me/top/tracks", 200, map[string]any{"items": []any{map[string]any{"uri": trackA, "name": "Echo", "artists": []any{map[string]any{"name": "A"}, map[string]any{"name": "B"}}}}})
 	f.json("GET /me/tracks", 200, map[string]any{"items": []any{map[string]any{"track": map[string]any{"uri": trackB, "name": "Liked"}}}})
 	f.json("GET /me/player/recently-played", 200, map[string]any{"items": []any{
-		map[string]any{"track": map[string]any{"uri": trackA, "name": "Echo"}, "context": map[string]any{"uri": plOther, "type": "playlist"}},
-		map[string]any{"track": map[string]any{"uri": trackB, "name": "Liked"}, "context": map[string]any{"uri": plOther, "type": "playlist"}},
+		map[string]any{"track": map[string]any{"uri": trackA, "name": "Echo", "duration_ms": 200000, "artists": []any{map[string]any{"name": "A"}, map[string]any{"name": "B"}}, "album": map[string]any{"name": "Alb"}}, "context": map[string]any{"uri": plOther, "type": "playlist"}},
+		map[string]any{"track": map[string]any{"uri": trackB, "name": "Liked", "artists": []any{map[string]any{"name": "C"}}}, "context": map[string]any{"uri": plOther, "type": "playlist"}},
 		map[string]any{"track": map[string]any{"uri": trackA, "name": "Echo again"}},
 	}})
 	return f

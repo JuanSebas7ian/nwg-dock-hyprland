@@ -79,13 +79,49 @@ Panel {
   readonly property string artist: player ? (player.trackArtist || "") : ""
   readonly property string trackKey: player && player.metadata
     ? String(player.metadata["mpris:trackid"] || player.metadata["xesam:url"] || "") : ""
-  onTrackKeyChanged: if (trackKey !== "") Quickshell.execDetached([backend, "remember", trackKey])
 
   readonly property var listModel: openList ? listTracks
     : tab === "search" ? (found ? [].concat(found.tracks || [], found.playlists || [], found.albums || [], found.artists || []) : [])
-    : tab === "taste" ? []
+    : tab === "taste" || tab === "lyrics" ? []
     : !lib ? [] : tab === "recent" ? (lib.recent || []) : tab === "albums" ? (lib.albums || [])
     : tab === "top" ? (lib.top || []) : tab === "liked" ? (lib.liked || []) : (lib.playlists || [])
+
+  // ---- lyrics (off until you turn them on: asking for one tells lrclib.net which song plays)
+  property bool lyricsOn: false
+  property var lyrics: null
+  property string lyricsFor: ""        // trackKey the loaded lyrics belong to
+  property bool lyricsLoading: false
+  property string lyricsError: ""
+  readonly property var lyricLines: lyrics && lyrics.lines ? lyrics.lines : []
+  readonly property bool lyricsSynced: !!lyrics && !!lyrics.synced
+  // index of the line being sung (synced lyrics only), from the playback position
+  readonly property int curLine: {
+    if (!lyricsSynced || !player) return -1
+    var ms = Math.round(Number(player.position || 0) * 1000) + 250
+    var idx = -1
+    for (var i = 0; i < lyricLines.length; i++) { if (lyricLines[i].t <= ms) idx = i; else break }
+    return idx
+  }
+  function firstArtist() { return String(artist || "").split(",")[0].trim() }
+  function loadLyrics() {
+    if (!lyricsOn || title === "" || trackKey === "" || lyricsProc.running) return
+    if (lyricsFor === trackKey) return
+    lyricsLoading = true; lyricsError = ""
+    lyricsFor = trackKey
+    var album = player && player.metadata ? String(player.metadata["xesam:album"] || "") : ""
+    var secs = player && player.length > 0 ? Math.round(player.length) : 0
+    lyricsProc.command = [backend, "lyrics", "--title", title, "--artist", firstArtist(), "--album", album, "--seconds", String(secs)]
+    lyricsProc.running = true
+  }
+  function setLyrics(on) {
+    lyricsEnableProc.command = [backend, "lyrics-enable", on ? "on" : "off"]
+    lyricsEnableProc.running = true
+  }
+  onTrackKeyChanged: {
+    if (trackKey !== "") Quickshell.execDetached([backend, "remember", trackKey])
+    lyrics = null; lyricsFor = ""
+    if (opened && tab === "lyrics") loadLyrics()
+  }
 
   function fmt(sec) {
     var s = Math.max(0, Math.floor(Number(sec || 0)))
@@ -210,6 +246,7 @@ Panel {
   onOpenedChanged: if (opened) {
     loadSuggestions()
     setupProc.running = true
+    lyricsStateProc.running = true
     loadLists(false)
     if (!devProc.running) devProc.running = true
     askStateProc.running = true
@@ -349,6 +386,32 @@ Panel {
     }
   }
   Process {
+    id: lyricsProc
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: {
+      root.lyricsLoading = false
+      Qt.callLater(function() { if (root.opened && root.tab === "lyrics" && root.lyricsFor !== root.trackKey) root.loadLyrics() })
+      try {
+        var r = JSON.parse(text)
+        if (r.ok) root.lyrics = r.lyrics
+        else { root.lyrics = null; root.lyricsError = r.error || "Lyrics are unavailable right now."; root.lyricsFor = "" }
+      } catch (e) { root.lyrics = null; root.lyricsFor = ""; root.lyricsError = "The lyrics service did not answer" }
+    } }
+  }
+  Process {
+    id: lyricsEnableProc
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: {
+      try { root.lyricsOn = !!JSON.parse(text).enabled } catch (e) {}
+      root.lyrics = null; root.lyricsFor = ""
+      if (root.lyricsOn) root.loadLyrics()
+    } }
+  }
+  Process {
+    id: lyricsStateProc
+    command: [root.backend, "lyrics-status"]
+    stdout: StdioCollector { waitForEnd: true; onStreamFinished: { try { root.lyricsOn = !!JSON.parse(text).enabled } catch (e) {}
+      if (root.opened && root.tab === "lyrics") root.loadLyrics() } }
+  }
+  Process {
     id: libProc
     stdout: StdioCollector { waitForEnd: true; onStreamFinished: { try { root.lib = JSON.parse(text) } catch (e) {} } }
   }
@@ -378,8 +441,8 @@ Panel {
     function playpause(): void { root.toggle() }
     // for screenshots and scripts: show a tab of the browser (recent, playlists, albums, liked, top, taste, search)
     function tab(name: string): void {
-      if (["recent", "playlists", "albums", "liked", "top", "taste", "search"].indexOf(name) < 0) return
-      root.closeList(); root.tab = name; root.open()
+      if (["recent", "playlists", "albums", "liked", "top", "taste", "search", "lyrics"].indexOf(name) < 0) return
+      root.closeList(); root.tab = name; root.open(); if (name === "lyrics") root.loadLyrics()
     }
     function next(): void { root.next() }
     function previous(): void { root.previous() }
@@ -796,6 +859,7 @@ Panel {
             Chip { label: "Liked"; on: root.tab === "liked"; onClicked: root.tab = "liked" }
             Chip { label: "Top"; on: root.tab === "top"; onClicked: root.tab = "top" }
             Chip { label: "Taste"; on: root.tab === "taste"; onClicked: { root.tab = "taste"; if (!root.taste) root.loadTaste(false) } }
+            Chip { label: "Lyrics"; on: root.tab === "lyrics"; onClicked: { root.tab = "lyrics"; root.loadLyrics() } }
             Chip { label: "Search"; on: root.tab === "search"; onClicked: { root.tab = "search"; Qt.callLater(function() { searchField.forceActiveFocus() }) } }
             Chip { label: "󰑐"; onClicked: root.loadLists(true) }
           }
@@ -873,6 +937,110 @@ Panel {
               elide: Text.ElideRight
               verticalAlignment: Text.AlignVCenter
             }
+          }
+        }
+
+        // lyrics: synced lines follow the song (click a line to jump there); plain lyrics just scroll
+        Item {
+          id: lyricsView
+          visible: root.tab === "lyrics" && !root.openList
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.top: head.bottom
+          anchors.bottom: parent.bottom
+
+          Column {
+            visible: !root.lyricsOn
+            anchors.left: parent.left
+            anchors.right: parent.right
+            spacing: Style.space(8)
+            Text {
+              width: parent.width
+              wrapMode: Text.WordWrap
+              text: "Lyrics are off. When on, each song's title, artist, album and length are sent to lrclib.net (a free lyrics service) to find its lyrics. Nothing else is sent, and nothing is asked while this is off."
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.bodySmall
+            }
+            Chip { label: "Turn on lyrics"; onClicked: root.setLyrics(true) }
+          }
+
+          Text {
+            visible: root.lyricsOn && root.lyricLines.length === 0
+            anchors.left: parent.left
+            anchors.right: parent.right
+            wrapMode: Text.WordWrap
+            text: root.title === "" ? "Play a song to see its lyrics."
+              : root.lyricsLoading ? "Looking for the lyrics…"
+              : root.lyricsError !== "" ? root.lyricsError
+              : root.lyrics && root.lyrics.instrumental ? "This song is instrumental."
+              : "No lyrics found for this song."
+            color: root.dim
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.bodySmall
+          }
+
+          ListView {
+            id: lyricList
+            visible: root.lyricsOn && root.lyricLines.length > 0
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: lyricFoot.top
+            clip: true
+            model: root.lyricLines
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            property bool followSong: true
+            onMovementStarted: followSong = false
+            delegate: Item {
+              required property var modelData
+              required property int index
+              width: lyricList.width - Style.space(10)
+              height: lineText.implicitHeight + Style.space(6)
+              readonly property bool current: root.lyricsSynced && index === root.curLine
+              Text {
+                id: lineText
+                width: parent.width
+                anchors.verticalCenter: parent.verticalCenter
+                text: modelData.text === "" ? "♪" : modelData.text
+                wrapMode: Text.WordWrap
+                color: parent.current ? root.accent : root.lyricsSynced && index < root.curLine ? root.dim : root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: parent.current ? Style.font.body : Style.font.bodySmall
+                font.bold: parent.current
+              }
+              MouseArea {
+                anchors.fill: parent
+                enabled: root.lyricsSynced
+                cursorShape: Qt.PointingHandCursor
+                onClicked: { lyricList.followSong = true; if (root.player) root.player.position = modelData.t / 1000 }
+              }
+            }
+            Connections {
+              target: root
+              function onCurLineChanged() {
+                if (lyricList.followSong && root.curLine >= 0) lyricList.positionViewAtIndex(root.curLine, ListView.Center)
+              }
+            }
+          }
+          Row {
+            id: lyricFoot
+            visible: root.lyricsOn
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            height: visible ? Style.space(26) : 0
+            spacing: Style.space(6)
+            Text {
+              anchors.verticalCenter: parent.verticalCenter
+              text: (root.lyricsSynced ? "Synced · " : "") + "lrclib.net"
+              color: root.dim
+              font.family: root.fontFamily
+              font.pixelSize: Style.font.caption
+            }
+            Chip { visible: root.lyricsSynced && !lyricList.followSong; label: "Follow the song"; onClicked: { lyricList.followSong = true; if (root.curLine >= 0) lyricList.positionViewAtIndex(root.curLine, ListView.Center) } }
+            Chip { label: "Turn off"; onClicked: root.setLyrics(false) }
           }
         }
 
@@ -956,7 +1124,7 @@ Panel {
         }
 
         Text {
-          visible: root.listModel.length === 0 && root.tab !== "taste"
+          visible: root.listModel.length === 0 && root.tab !== "taste" && root.tab !== "lyrics"
           anchors.left: parent.left
           anchors.right: parent.right
           anchors.top: head.bottom

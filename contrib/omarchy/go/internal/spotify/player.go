@@ -50,6 +50,9 @@ type State struct {
 	TrackName  string `json:"trackName"`
 	ContextURI string `json:"contextUri"`
 	ProgressMs int    `json:"progressMs"`
+	Artist     string `json:"artist,omitempty"`
+	Album      string `json:"album,omitempty"`
+	DurationMs int    `json:"durationMs,omitempty"`
 	Shuffle    bool   `json:"shuffle"`
 	Repeat     string `json:"repeat"`
 }
@@ -152,8 +155,13 @@ func (p *Player) State(ctx context.Context) (State, bool, error) {
 			URI string `json:"uri"`
 		} `json:"context"`
 		Item *struct {
-			URI  string `json:"uri"`
-			Name string `json:"name"`
+			URI      string   `json:"uri"`
+			Name     string   `json:"name"`
+			Duration int      `json:"duration_ms"`
+			Artists  []artist `json:"artists"`
+			Album    struct {
+				Name string `json:"name"`
+			} `json:"album"`
 		} `json:"item"`
 	}
 	if err := p.API.Do(ctx, http.MethodGet, "/me/player", nil, nil, &r); err != nil {
@@ -169,6 +177,7 @@ func (p *Player) State(ctx context.Context) (State, bool, error) {
 	}
 	if r.Item != nil {
 		s.TrackURI, s.TrackName = r.Item.URI, r.Item.Name
+		s.Artist, s.Album, s.DurationMs = artistNames(r.Item.Artists), r.Item.Album.Name, r.Item.Duration
 	}
 	return s, true, nil
 }

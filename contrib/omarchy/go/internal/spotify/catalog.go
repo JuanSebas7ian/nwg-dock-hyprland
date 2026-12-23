@@ -21,6 +21,7 @@ type Entry struct {
 	Image    string `json:"image"`
 	Kind     string `json:"kind"`
 	Duration int    `json:"duration,omitempty"` // ms, tracks only
+	Album    string `json:"album,omitempty"`    // tracks only (to find lyrics)
 	Context  string `json:"context,omitempty"`  // playlist/album the track was listed in
 	Mine     bool   `json:"mine,omitempty"`     // a playlist the user owns: songs can be added
 }
@@ -109,7 +110,7 @@ func (t track) entry(ctxURI string) Entry {
 		uri = "spotify:track:" + t.ID
 	}
 	return Entry{URI: uri, Name: t.Name, Sub: artistNames(t.Artists), Image: pickImage(t.Album.Images, 64),
-		Kind: "track", Duration: t.Duration, Context: ctxURI}
+		Kind: "track", Duration: t.Duration, Context: ctxURI, Album: t.Album.Name}
 }
 
 type playlist struct {
