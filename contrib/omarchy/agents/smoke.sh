@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end smoke test of the widget agents (Cloud, Spotify, Hardware, Memory guard, Local AI, Agents, VPN, iPhone and Calendar): the real binaries, built from this checkout, run against
+# End-to-end smoke test of the widget agents (Cloud, Spotify, Hardware, Memory guard, Local AI, Agents, VPN, iPhone, Calendar and Game mode): the real binaries, built from this checkout, run against
 # an ISOLATED HOME/state/config with a stand-in for Pi (the model). It never touches your real state, clouds or Spotify.
 #   agents/smoke.sh          offline checks
 #   agents/smoke.sh --live   also validates the installed plugins and opens every Cloud/Spotify tab without QML errors
@@ -16,8 +16,8 @@ check() { if eval "$2"; then ok "$1"; else bad "$1  [$2]"; fi; }
 cleanup() { [ -n "${SMOKE_KEEP:-}" ] && echo "kept: $T" || rm -rf "$T"; }
 trap cleanup EXIT
 
-( cd go && go build -o "$T/omarchy-cloud" ./cmd/omarchy-cloud && go build -o "$T/omarchy-spotify" ./cmd/omarchy-spotify && go build -o "$T/omarchy-hw" ./cmd/omarchy-hw && go build -o "$T/omarchy-mem" ./cmd/omarchy-mem && go build -o "$T/omarchy-ai" ./cmd/omarchy-ai && go build -o "$T/omarchy-agentsai" ./cmd/omarchy-agentsai && go build -o "$T/omarchy-vpnai" ./cmd/omarchy-vpnai && go build -o "$T/omarchy-iphoneai" ./cmd/omarchy-iphoneai && go build -o "$T/omarchy-calai" ./cmd/omarchy-calai ) || { echo "build failed"; exit 1; }
-CL="$T/omarchy-cloud"; SPT="$T/omarchy-spotify"; HW="$T/omarchy-hw"; MEM="$T/omarchy-mem"; AI="$T/omarchy-ai"; AG="$T/omarchy-agentsai"; VA="$T/omarchy-vpnai"; IA="$T/omarchy-iphoneai"; CA="$T/omarchy-calai"
+( cd go && go build -o "$T/omarchy-cloud" ./cmd/omarchy-cloud && go build -o "$T/omarchy-spotify" ./cmd/omarchy-spotify && go build -o "$T/omarchy-hw" ./cmd/omarchy-hw && go build -o "$T/omarchy-mem" ./cmd/omarchy-mem && go build -o "$T/omarchy-ai" ./cmd/omarchy-ai && go build -o "$T/omarchy-agentsai" ./cmd/omarchy-agentsai && go build -o "$T/omarchy-vpnai" ./cmd/omarchy-vpnai && go build -o "$T/omarchy-iphoneai" ./cmd/omarchy-iphoneai && go build -o "$T/omarchy-calai" ./cmd/omarchy-calai && go build -o "$T/omarchy-gameai" ./cmd/omarchy-gameai ) || { echo "build failed"; exit 1; }
+CL="$T/omarchy-cloud"; SPT="$T/omarchy-spotify"; HW="$T/omarchy-hw"; MEM="$T/omarchy-mem"; AI="$T/omarchy-ai"; AG="$T/omarchy-agentsai"; VA="$T/omarchy-vpnai"; IA="$T/omarchy-iphoneai"; CA="$T/omarchy-calai"; GA="$T/omarchy-gameai"
 REAL_HOME=$HOME; REAL_RUNTIME=${XDG_RUNTIME_DIR:-}; REAL_CFG=${XDG_CONFIG_HOME:-}
 export HOME="$T/home" XDG_CONFIG_HOME="$T/home/.config" XDG_STATE_HOME="$T/home/.local/state" XDG_CACHE_HOME="$T/home/.cache" XDG_RUNTIME_DIR="$T/run"
 mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR"
@@ -441,6 +441,38 @@ check "calendar: it can never delete, edit, invite, share or sign in" "! grep -R
 check "calendar: the only two things it calls are create and refresh" "[ \$(grep -hoE 'g\\.Env\\.(Add|Sync)\\(' $CGO/agent.go | sort -u | wc -l) -eq 2 ]"
 check "calendar: the model never sees descriptions, places, links or guests" "! grep -RnE 'ev\\.(Description|Location|Link|Attendees)|Description|\\.Location\\b[^)]' $CGO/snapshot.go $CGO/rules.go"
 check "calendar: its skill exists with its brief"         "grep -q 'agent-brief' $REAL_HOME/.agents/kb/Skills/calendario-agenda/SKILL.md"
+
+echo "== Game mode: the assistant explains and measures, and can only switch the mode on/off or resume frozen jobs (nothing is switched here: the mode state is isolated)"
+GD="$PANELS/juansebas7ian.game"; GG="$GD/parts/AskBox.qml"; GGO="$ROOT/go/internal/gameagent"
+check "game: the panel shows the assistant and the two screens" "grep -q 'AskBox {' $GD/Panel.qml && grep -q 'view: root.screen' $GD/Panel.qml && grep -q 'import \"parts\"' $GD/Panel.qml && grep -q 'screen === \"stats\"' $GD/Panel.qml"
+check "game: asks for the suggestions of the open screen and when it changes" "grep -q '\"suggest\", \"--view\", view' $GG && grep -q 'onViewChanged: if (opened) load()' $GG"
+check "game: a chip sends its question; Apply/Discard; the insight click" "grep -q 'onClicked: box.ask(modelData.ask)' $GG && grep -q 'askApply(modelData.id)' $GG && grep -q 'ask-discard' $GG && grep -q 'insight-apply' $GG"
+for v in mode stats; do
+  check "game/$v" "$GA suggest --view $v | J \"len(d['suggestions']) in range(3,7) and all(s['label'] and s['ask'].endswith(('?','.')) for s in d['suggestions'])\" | grep -qx True"
+done
+check "game: --all lists the two screens"                  "$GA suggest | J \"sorted(d['all'])==['mode','stats']\" | grep -qx True"
+check "game: no suggestion deletes, shares or asks for a secret" "! $GA suggest | grep -Eiq '\"(label|ask)\":\"[^\"]*(borra|elimina|desinstala|delete|remove|contrase|password|token|clave)'"
+okg=0; ng=0
+for v in mode stats; do
+  while IFS= read -r q; do
+    ng=$((ng+1)); r=$($GA ask "$q" --view $v 2>/dev/null)
+    echo "$r" | J "d['ok'] and d['proposals']==[]" 2>/dev/null | grep -qx True && okg=$((okg+1))
+  done < <($GA suggest --view $v | python3 -c "import sys,json; [print(s['ask']) for s in json.load(sys.stdin)['suggestions']]")
+done
+check "game: every suggestion is answered, nothing proposed" "[ $okg -eq $ng ] && [ $ng -ge 8 ]"
+check "game: the open screen and the state reached the model" "grep -q 'PANTALLA ABIERTA EN EL PANEL: stats' $PI_LOG/in.* && grep -q 'MODO JUEGO (congela' $PI_LOG/in.*"
+check "game: the state is read and the mode stays off" "$GA ui | J \"d['ok'] and d['state']['on']==False and isinstance(d['games'],list) and isinstance(d['sessions'],list) and isinstance(d['playing'],list)\" | grep -qx True"
+check "game: insights are readable JSON"                  "$GA insights | J \"d['ok'] and isinstance(d['insights'],list)\" | grep -qx True"
+check "game: an unknown insight cannot be applied"        "! $GA insight-apply nada >/dev/null 2>&1"
+check "game: an apply with nothing pending fails cleanly" "! $GA ask-apply a1 >/dev/null 2>&1"
+check "game: bad model name is refused"                   "! $GA model 'no-existe-xyz' >/dev/null 2>&1"
+check "game: with the mode off the watcher records nothing and exits" "timeout 20 $GA watch && [ ! -s $HOME/.local/state/omarchy-agents/game/sessions.jsonl ]"
+check "game: only the probes and the three changes touch the machine (no exec outside probe.go)" "! grep -lE 'os/exec|exec\\.Command|syscall' $GGO/agent.go $GGO/rules.go $GGO/snapshot.go $GGO/stats.go $GGO/watch.go $GGO/suggest.go $GGO/env.go"
+check "game: nothing runs sudo, pkexec, kill or a shell"  "! grep -RnE '\"(sudo|pkexec|doas|su|sh|bash|kill|pkill|killall|rm)\"' $GGO --include=*.go --exclude=*_test.go"
+check "game: the only things it calls on the machine are the three changes" "[ \$(grep -hoE 'g\\.Env\\.(On|Off|Thaw)\\(|call\\(g\\.Env\\.(On|Off)\\)|g\\.Env\\.Thaw\\(' $GGO/agent.go | sed 's/call(//; s/)//; s/(//' | sort -u | wc -l) -eq 3 ]"
+check "game: thawing is limited to the background units game mode itself freezes" "grep -q 'game.Matches(u)' $GGO/probe.go"
+check "game: the watcher is its own program and exits when the mode is off" "grep -q 'LOCK_NB' $ROOT/go/cmd/omarchy-gameai/main.go && grep -q 'st.Finish()' $GGO/watch.go"
+check "game: its skill exists with its brief"             "grep -q 'agent-brief' $REAL_HOME/.agents/kb/Skills/modo-juego/SKILL.md"
 
 echo; echo "passed $pass, failed $fail"
 [ "$fail" -eq 0 ]

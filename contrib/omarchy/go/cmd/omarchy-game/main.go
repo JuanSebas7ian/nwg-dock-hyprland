@@ -4,6 +4,8 @@
 //	omarchy-game on [--auto]     freeze background work (--auto: started by GameMode for a game)
 //	omarchy-game off [--auto]    resume it (--auto: a mode switched on by hand stays on)
 //	omarchy-game toggle
+//
+// While the mode is on, omarchy-gameai watch (if installed) measures the session for the Game mode agent.
 package main
 
 import (
@@ -46,6 +48,18 @@ func notify(title, body string) {
 	_, _ = game.ExecRunner("notify-send", "-a", "Game mode", "-i", "applications-games", title, body)
 }
 
+// startWatch launches the session watcher (omarchy-gameai watch) as its own transient unit: it measures the game
+// session and exits by itself when the mode goes off. Best effort: without omarchy-gameai nothing changes.
+func startWatch() {
+	home, _ := os.UserHomeDir()
+	bin := filepath.Join(home, ".local", "bin", "omarchy-gameai")
+	if _, err := os.Stat(bin); err != nil {
+		return
+	}
+	_, _ = game.ExecRunner("systemd-run", "--user", "--collect", "--quiet", "--unit=omarchy-game-watch",
+		"-p", "MemoryMax=64M", "-p", "Nice=10", bin, "watch")
+}
+
 func main() {
 	args := os.Args[1:]
 	if len(args) == 0 {
@@ -70,6 +84,7 @@ func main() {
 		game.ProtonNoXalia(filepath.Join(home, ".local/share/Steam/steamapps/common"))
 		if err == nil && s.On {
 			notify("Modo juego activado", fmt.Sprintf("En pausa: %d tareas de fondo (subidas, respaldos, indexador)", len(s.Frozen)))
+			startWatch()
 		}
 		out(s, err)
 	case "off":
@@ -90,6 +105,7 @@ func main() {
 			game.ProtonNoXalia(filepath.Join(home, ".local/share/Steam/steamapps/common"))
 			if err == nil {
 				notify("Modo juego activado", fmt.Sprintf("En pausa: %d tareas de fondo (subidas, respaldos, indexador)", len(s.Frozen)))
+				startWatch()
 			}
 			out(s, err)
 		}

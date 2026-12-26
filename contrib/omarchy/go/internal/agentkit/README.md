@@ -181,3 +181,22 @@ Assistant above the calendar of the clock panel (month, agenda, new event, event
 - Insights by code: not connected, never/over an hour since the last sync (one-click refresh), clashes, next event within
   the hour, heavy day (6+ timed events or more than 8 h), no writable calendar.
 - Skill: `~/.agents/kb/Skills/calendario-agenda/`. Tests: `go test ./internal/calagent` + mutations + `agents/smoke.sh`.
+
+## Game mode (`internal/gameagent`, CLI `omarchy-gameai`, in the `juansebas7ian.game` panel)
+
+Assistant with two screens (Mode, Statistics). It explains whether game mode works (what is paused, what still eats the
+machine while you play) and keeps the statistics of the games used. **The numbers are measured by code**: while the mode
+is on, `omarchy-gameai watch` (started by `omarchy-game` as the transient unit `omarchy-game-watch`, one instance by lock
+file, exits by itself) samples every 10 s (CPU pressure and busy, RAM/swap, GPU use/VRAM/temperature, CPU temperature,
+upload, the games GameMode is optimizing, named from `steamapps/common/<dir>` or the `.exe`) and saves a session
+(`sessions.jsonl`, ≥ 1 min, newest 300; a dead watcher's `current.json` is recovered at the next start). Verdicts per
+session by code (`good|warn|bad|short`, limits in `stats.go`); per-game totals and the 1 % lows from MangoHud logs.
+
+- Three proposals only, by click and revalidated against the live state: `game_on`, `game_off`, `thaw` (background jobs
+  left frozen with the mode off; only units game mode itself freezes). Daily budgets 20/20/10.
+- **No kill, no config edits, no touching games/Steam/Proton, no deleting statistics.** The model sees names of games and
+  programs and numbers: no paths, command lines or pids.
+- Insights by code: frozen jobs left behind (crit), mode on with no game (30 min auto / 2 h manual), a game running
+  without the mode (offer to switch on), gamemode.ini hooks missing, CPU pressure ≥ 25/50 %, upload ≥ 500 KB/s, low RAM/swap,
+  low VRAM, GPU ≥ 83/90 °C, CPU ≥ 88/95 °C, nothing to pause, last session bad (24 h).
+- Skill: `~/.agents/kb/Skills/modo-juego/`. Tests: `go test ./internal/gameagent` + mutations + `agents/smoke.sh`.
