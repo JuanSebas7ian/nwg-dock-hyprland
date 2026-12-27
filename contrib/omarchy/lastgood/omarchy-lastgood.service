@@ -1,0 +1,13 @@
+[Unit]
+Description=Go back to the last good Hyprland configuration after a crash (omarchy-lastgood)
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.local/bin/omarchy-lastgood watch
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

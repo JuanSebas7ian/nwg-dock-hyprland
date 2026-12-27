@@ -89,6 +89,21 @@ func waitNew(class, title string, claimed map[string]bool, timeout time.Duration
 	return ""
 }
 
+func isBrowser(class string) bool {
+	_, ok := browsers[class]
+	return ok
+}
+
+// settle waits until no more windows appear.
+func settle() {
+	count, since := len(clients()), time.Now()
+	for end := since.Add(25 * time.Second); time.Now().Before(end) && time.Since(since) < 4*time.Second; time.Sleep(500 * time.Millisecond) {
+		if n := len(clients()); n != count {
+			count, since = n, time.Now()
+		}
+	}
+}
+
 // openAll returns the address of each saved window ("" when it never appeared).
 func openAll(windows []session.Window) []string {
 	got := make([]string, len(windows))
@@ -107,10 +122,24 @@ func openAll(windows []session.Window) []string {
 		claimed[c.Address] = true
 	}
 	tried := map[string]bool{}
+	settled := false
 	for i, w := range windows {
 		cmd := session.LaunchCommand(w.Launch, home)
 		if got[i] != "" || cmd == "" {
 			continue
+		}
+		if b, err := os.ReadFile("/proc/meminfo"); err == nil {
+			if kb := session.AvailableKB(string(b)); kb >= 0 && kb < session.MinFreeKB {
+				logf("memory is low: not opening more windows")
+				break
+			}
+		}
+		// a browser reopens its own windows too: use them before launching more
+		if settled && isBrowser(w.Class) {
+			if a := pick(clients(), w.Class, w.Title, claimed, false); a != "" {
+				got[i], claimed[a] = a, true
+				continue
+			}
 		}
 		// later windows of an app that did not open a second one wait less
 		timeout := 30 * time.Second
@@ -121,6 +150,18 @@ func openAll(windows []session.Window) []string {
 		launchCmd(cmd)
 		if a := waitNew(w.Class, w.Title, claimed, timeout); a != "" {
 			got[i], claimed[a] = a, true
+		}
+		if !settled && isBrowser(w.Class) {
+			settle()
+			settled = true
+			// same title first, so each saved window gets its own
+			for j, x := range windows {
+				if got[j] == "" && isBrowser(x.Class) {
+					if a := pick(clients(), x.Class, x.Title, claimed, true); a != "" {
+						got[j], claimed[a] = a, true
+					}
+				}
+			}
 		}
 	}
 	// Apps that are slow or reopen their own windows; also drop splash screens
@@ -304,7 +345,7 @@ func refocus(windows []session.Window, got []string, active string) {
 // otherwise vanish from the session on the next save. The last 10 are kept.
 func keepBootCopy() {
 	b, err := os.ReadFile(sessionFile)
-	if err != nil {
+	if err != nil || len(savedWindows()) == 0 { // an empty copy would push out a good one
 		return
 	}
 	_ = os.WriteFile(filepath.Join(state, time.Now().Format("boot-20060102-150405.json")), b, 0o600)
@@ -323,7 +364,10 @@ func restore(file string, dry bool) {
 		logf("no saved session")
 		return
 	}
-	windows := append([]session.Window{}, snap.Windows...)
+	windows := session.Unstack(session.Dedupe(snap.Windows))
+	if n := len(snap.Windows) - len(windows); n > 0 {
+		logf("skipping %d duplicated browser window(s)", n)
+	}
 	sort.SliceStable(windows, func(i, j int) bool {
 		a, b := windows[i], windows[j]
 		if a.Workspace != b.Workspace {

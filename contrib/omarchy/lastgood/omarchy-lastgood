@@ -1,0 +1,130 @@
+#!/bin/bash
+# Last known good Hyprland configuration.
+#   watch     service: after a crash go back to it; keep it up to date while stable
+#   mark      save the current configuration as good
+#   rollback  put the good configuration back (the current one is kept aside)
+#   status
+# A crash is a Hyprland started with --safe-mode. First one in 30 min: restore
+# the good configuration for the next login. Second: change nothing.
+set -u
+CONF=${XDG_CONFIG_HOME:-$HOME/.config}
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}
+DIR=$STATE/omarchy-lastgood
+PROC=${PROC:-/proc}
+TICK=${LASTGOOD_TICK:-60}
+STABLE=${LASTGOOD_STABLE:-600}
+mkdir -p "$DIR/good" "$DIR/replaced"
+
+say() { echo "omarchy-lastgood: $*" >&2; }
+note() { say "$2"; notify-send -u "$1" "Safe mode" "$2" 2>/dev/null || true; }
+
+# the files that make up the configuration, relative to $HOME-like roots
+files() {
+  (cd "$1" 2>/dev/null && find . -type f ! -name '*.bak*' | sort)
+}
+# checksum of a tree
+hash_of() {
+  (cd "$1" 2>/dev/null && files . | while IFS= read -r f; do sha256sum "$f"; done | sha256sum | cut -d' ' -f1)
+}
+current() { # copies the live configuration into $1
+  rm -rf "$1" && mkdir -p "$1/config" "$1/toggles"
+  [ -d "$CONF/hypr" ] && (cd "$CONF/hypr" && files . | while IFS= read -r f; do cp --parents -p "$f" "$1/config/"; done)
+  [ -d "$STATE/omarchy/toggles/hypr" ] && cp -a "$STATE/omarchy/toggles/hypr/." "$1/toggles/"
+  return 0
+}
+version() { pacman -Q hyprland 2>/dev/null | cut -d' ' -f2; }
+errors() { hyprctl configerrors 2>/dev/null | tr -d '[:space:]'; }
+
+mark() {
+  current "$DIR/new" || return 1
+  [ -s "$DIR/new/config/hyprland.lua" ] || { say "no hyprland.lua: not marking"; return 1; }
+  if [ "$(hash_of "$DIR/new")" != "$(hash_of "$DIR/good/1")" ]; then
+    rm -rf "$DIR/good/5"
+    for i in 4 3 2 1; do [ -d "$DIR/good/$i" ] && mv "$DIR/good/$i" "$DIR/good/$((i + 1))"; done
+    mv "$DIR/new" "$DIR/good/1"
+    say "configuration marked as good"
+  else
+    rm -rf "$DIR/new"
+  fi
+  version >"$DIR/hyprland-version"
+}
+
+rollback() { # returns 0 only if something changed
+  local good=$DIR/good/1 keep
+  [ -s "$good/config/hyprland.lua" ] || { say "there is no good configuration yet"; return 1; }
+  current "$DIR/new"
+  if [ "$(hash_of "$DIR/new")" = "$(hash_of "$good")" ]; then rm -rf "$DIR/new"; return 1; fi
+  keep=$DIR/replaced/$(date +%Y%m%d-%H%M%S)
+  mv "$DIR/new" "$keep"
+  # copy over, never delete: files added since are simply no longer required
+  mkdir -p "$CONF/hypr" "$STATE/omarchy/toggles/hypr"
+  cp -a "$good/config/." "$CONF/hypr/"
+  cp -a "$good/toggles/." "$STATE/omarchy/toggles/hypr/"
+  say "previous configuration restored; the replaced one is in $keep"
+}
+
+# instance signature and pid of the running Hyprland
+instance() { hyprctl instances -j 2>/dev/null | jq -r 'sort_by(.time) | last | "\(.instance) \(.pid)"'; }
+safe_mode() { tr '\0' '\n' 2>/dev/null <"$PROC/$1/cmdline" | grep -qx -- --safe-mode; }
+
+recover() {
+  local now recent changed=no msg
+  now=$(date +%s)
+  recent=$(awk -v now="$now" 'now - $1 < 1800' "$DIR/crashes" 2>/dev/null)
+  printf '%s\n' $recent "$now" >"$DIR/crashes"
+  if [ -n "$recent" ]; then
+    note critical "Hyprland crashed again. Staying in safe mode. Log out and back in to retry."
+    return 1
+  fi
+  rollback && changed=yes
+  # A safe-mode Hyprland ignores "hyprctl reload": only a new session loads the config.
+  if [ "$changed" = yes ]; then msg="Hyprland crashed: the last good configuration is back."
+  else msg="Hyprland crashed: the configuration had not changed."; fi
+  msg="$msg Still in safe mode: log out and back in."
+  if [ -s "$DIR/hyprland-version" ] && [ "$(version)" != "$(cat "$DIR/hyprland-version")" ]; then
+    msg="$msg Hyprland was updated ($(cat "$DIR/hyprland-version") → $(version)): if it keeps failing, boot the previous snapshot in Limine."
+  fi
+  [ -n "$(errors)" ] && msg="$msg There are config errors: hyprctl configerrors"
+  note critical "$msg"
+}
+
+watch() {
+  local sig pid up=0 ok=yes
+  read -r sig pid <<<"$(instance)"
+  [ -n "${sig:-}" ] && [ "$sig" != null ] || { say "Hyprland is not running"; return 1; }
+  export HYPRLAND_INSTANCE_SIGNATURE=$sig
+  # "handled" remembers the outcome, so a service restart does not forget it
+  if safe_mode "$pid"; then
+    local seen="" result=""
+    read -r seen result 2>/dev/null <"$DIR/handled"
+    if [ "$seen" = "$sig" ]; then
+      [ "$result" = stayed ] && ok=no
+    else
+      recover || ok=no
+      echo "$sig $([ "$ok" = yes ] && echo recovered || echo stayed)" >"$DIR/handled"
+    fi
+    # nothing was loaded here, so there is nothing to call good
+    ok=no
+  fi
+  while sleep "$TICK"; do
+    hyprctl version >/dev/null 2>&1 || return 1 # gone: systemd starts us again
+    up=$((up + TICK))
+    [ "$ok" = yes ] && [ "$up" -ge "$STABLE" ] && [ -z "$(errors)" ] || continue
+    # leave alone a configuration that is being edited
+    [ -z "$(find "$CONF/hypr" -type f -newermt "-$STABLE seconds" ! -name '*.bak*' 2>/dev/null)" ] && mark
+  done
+}
+
+case ${1:-status} in
+watch) watch ;;
+mark) mark ;;
+rollback) rollback && hyprctl reload >/dev/null && say "reloaded" ;;
+status)
+  current "$DIR/new"
+  echo "good: $([ -d "$DIR/good/1" ] && date -r "$DIR/good/1" '+%F %T' || echo none)  (hyprland $(cat "$DIR/hyprland-version" 2>/dev/null))"
+  [ "$(hash_of "$DIR/new")" = "$(hash_of "$DIR/good/1")" ] && echo "current: same as good" || echo "current: changed since"
+  rm -rf "$DIR/new"
+  echo "crashes recorded: $(wc -l 2>/dev/null <"$DIR/crashes" || echo 0)"
+  ;;
+*) say "usage: omarchy-lastgood watch|mark|rollback|status"; exit 2 ;;
+esac

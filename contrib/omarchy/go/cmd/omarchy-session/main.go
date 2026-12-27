@@ -40,11 +40,12 @@ func init() {
 
 func logf(f string, a ...any) { fmt.Fprintf(os.Stderr, "omarchy-session: "+f+"\n", a...) }
 
-func hyprJSON(what string, out any) {
+func hyprJSON(what string, out any) error {
 	b, err := exec.Command("hyprctl", what, "-j").Output()
-	if err == nil {
-		_ = json.Unmarshal(b, out)
+	if err != nil {
+		return err
 	}
+	return json.Unmarshal(b, out)
 }
 
 // hl.dsp.* returns a dispatcher ("ok"); plain hl.exec_cmd left "expected a dispatcher" in configerrors.
@@ -67,7 +68,8 @@ func which(cmd string) bool {
 	return err == nil
 }
 
-func snapshot() session.Snapshot {
+// snapshot is not ok when Hyprland does not answer: nothing must be saved then.
+func snapshot() (session.Snapshot, bool) {
 	cfg := session.LoadConfig(configFile)
 	exclude, rerun := set(cfg.Exclude), set(cfg.Rerun)
 	kids := session.ParentMap()
@@ -82,7 +84,10 @@ func snapshot() session.Snapshot {
 		At, Size                         []int
 		FocusHistoryID                   int `json:"focusHistoryID"`
 	}
-	hyprJSON("clients", &clients)
+	if err := hyprJSON("clients", &clients); err != nil {
+		logf("Hyprland did not answer, not saving: %v", err)
+		return session.Snapshot{}, false
+	}
 	snap := session.Snapshot{Version: 1, SavedAt: time.Now().Unix(), Windows: []session.Window{}, Workspaces: []map[string]any{}}
 	for _, c := range clients {
 		if !c.Mapped || c.Hidden {
@@ -133,7 +138,7 @@ func snapshot() session.Snapshot {
 	for _, ws := range wss {
 		snap.Workspaces = append(snap.Workspaces, map[string]any{"name": ws.Name, "monitor": ws.Monitor})
 	}
-	return snap
+	return snap, true
 }
 
 // writeSession keeps the previous one as session.prev.json when windows changed,
@@ -162,6 +167,14 @@ func writeSession(snap session.Snapshot) {
 	_ = os.Rename(tmp, sessionFile)
 }
 
+func savedWindows() []session.Window {
+	var s session.Snapshot
+	if b, err := os.ReadFile(sessionFile); err == nil {
+		_ = json.Unmarshal(b, &s)
+	}
+	return s.Windows
+}
+
 func socket2() (net.Conn, error) {
 	run := os.Getenv("XDG_RUNTIME_DIR")
 	if run == "" {
@@ -186,11 +199,25 @@ func daemon() {
 	_ = os.WriteFile(marker, []byte(instance), 0o644)
 	if cfg.Restore && first {
 		keepBootCopy()
-		time.Sleep(4 * time.Second) // let autostart apps (and their windows) come up first
-		restore(sessionFile, false)
+		history := filepath.Join(state, "restores")
+		h, _ := os.ReadFile(history)
+		allowed, next := session.AllowRestore(string(h), time.Now().Unix())
+		_ = os.WriteFile(history, []byte(next), 0o600)
+		if allowed {
+			time.Sleep(4 * time.Second) // let autostart apps (and their windows) come up first
+			restore(sessionFile, false)
+		} else {
+			logf("Hyprland keeps restarting: not restoring again (omarchy-session restore)")
+			_ = exec.Command("notify-send", "-u", "critical", "Session not restored",
+				"Hyprland restarted several times in a row. Run: omarchy-session restore").Run()
+		}
 	}
-	snap := snapshot()
-	writeSession(snap)
+	snap, ok := snapshot()
+	// An empty desktop right at start is a crashed or safe-mode Hyprland, not
+	// something to remember: keep the session on disk.
+	if ok && (len(snap.Windows) > 0 || len(savedWindows()) == 0) {
+		writeSession(snap)
+	}
 	saver := &session.Saver{WindowsNow: len(snap.Windows)}
 	conn, err := socket2()
 	if err != nil {
@@ -223,9 +250,10 @@ func daemon() {
 			logf("mass close: keeping the saved session")
 		}
 		if save {
-			s := snapshot()
-			saver.WindowsNow = len(s.Windows)
-			writeSession(s)
+			if s, ok := snapshot(); ok {
+				saver.WindowsNow = len(s.Windows)
+				writeSession(s)
+			}
 		}
 	}
 }
@@ -239,7 +267,10 @@ func main() {
 	case "daemon":
 		daemon()
 	case "save":
-		s := snapshot()
+		s, ok := snapshot()
+		if !ok {
+			os.Exit(1)
+		}
 		writeSession(s)
 		fmt.Printf("saved %d window(s) to %s\n", len(s.Windows), sessionFile)
 	case "restore":
