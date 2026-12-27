@@ -47,7 +47,18 @@ Column {
     checkProc.command = [bin, "check", "--quiet"]
     checkProc.running = true
   }
-  Component.onCompleted: { refresh(false); loadAuto([]) }
+  // What the latest Omarchy releases bring (omarchy-drivers news)
+  property var news: null
+  property string openRelease: ""
+  Process {
+    id: newsProc
+    command: [tab.bin, "news"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: { try { tab.news = JSON.parse(text) } catch (e) {} }
+    }
+  }
+  Component.onCompleted: { refresh(false); loadAuto([]); newsProc.running = true }
   Process {
     id: autoProc
     stdout: StdioCollector {
@@ -145,6 +156,69 @@ Column {
     onActivated: tab.refresh(true)
   }
 
+
+  // ------------------------------------------------------------ what's new
+  Section { title: "WHAT'S NEW IN OMARCHY"; visible: !!tab.news }
+  Text {
+    visible: !!tab.news && !tab.news.ok
+    width: parent.width
+    text: "The release notes could not be downloaded (offline?)."
+    color: Theme.dim
+    font.family: Theme.fontFamily
+    font.pixelSize: Style.font.caption
+  }
+  Repeater {
+    model: tab.news ? tab.news.releases : []
+    Column {
+      id: release
+      required property var modelData
+      readonly property bool open: tab.openRelease === modelData.version
+      width: tab.width
+      spacing: Style.space(2)
+      Text {
+        width: parent.width
+        textFormat: Text.PlainText
+        text: "Omarchy " + release.modelData.version + " · " + release.modelData.date + (release.modelData.new ? " · not installed yet" : " · installed")
+        color: release.modelData.new ? Theme.urgent : Theme.foreground
+        font.family: Theme.fontFamily
+        font.pixelSize: Style.font.bodySmall
+        font.bold: true
+      }
+      Text {
+        width: parent.width
+        textFormat: Text.PlainText
+        text: release.modelData.summary
+        color: Theme.dim
+        font.family: Theme.fontFamily
+        font.pixelSize: Style.font.caption
+        wrapMode: Text.WordWrap
+      }
+      Repeater {
+        model: release.open ? release.modelData.highlights : []
+        Text {
+          required property var modelData
+          width: release.width
+          textFormat: Text.PlainText
+          text: "• " + modelData
+          color: Theme.foreground
+          font.family: Theme.fontFamily
+          font.pixelSize: Style.font.caption
+          wrapMode: Text.WordWrap
+        }
+      }
+      ActionRow {
+        visible: release.modelData.highlights.length > 0
+        icon: release.open ? "󰅃" : "󰅀"
+        label: release.open ? "Hide highlights" : "Show highlights"
+        onActivated: tab.openRelease = release.open ? "" : release.modelData.version
+      }
+      ActionRow {
+        icon: "󰖟"
+        label: "Full release notes"
+        onActivated: tab.hw.runAndClose("xdg-open " + release.modelData.url)
+      }
+    }
+  }
 
   // ------------------------------------------------------------ automatic checks
   Section { title: "AUTOMATIC CHECKS" }

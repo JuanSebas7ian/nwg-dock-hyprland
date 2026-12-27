@@ -16,7 +16,12 @@ STABLE=${LASTGOOD_STABLE:-600}
 mkdir -p "$DIR/good" "$DIR/replaced"
 
 say() { echo "omarchy-lastgood: $*" >&2; }
-note() { say "$2"; notify-send -u "$1" "Safe mode" "$2" 2>/dev/null || true; }
+# in safe mode there is no shell to show notifications: Hyprland draws them itself
+note() {
+  say "$2"
+  notify-send -u "$1" "Safe mode" "$2" 2>/dev/null || true
+  hyprctl notify 1 60000 0 "$2" >/dev/null 2>&1 || true
+}
 
 # the files that make up the configuration, relative to $HOME-like roots
 files() {

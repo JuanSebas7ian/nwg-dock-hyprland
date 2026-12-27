@@ -26,13 +26,13 @@ QUIET=false
 # Config that heal watches (relative to $HOME).
 HEAL_PATHS=(
   .config/hypr .config/omarchy/shell.json .config/omarchy/plugins .config/omarchy/hooks .config/omarchy/extensions
-  .config/systemd/user .config/nwg-dock-hyprland .config/wireplumber .config/spotifyd .config/spotify-player/app.toml
+  .config/systemd/user .config/wireplumber .config/spotifyd .config/spotify-player/app.toml
   .config/rclone/rclone.conf .config/gphotos-sync .config/omarchy-backup .config/omarchy-sysmon .config/omarchy-hardware .config/omarchy-session
   .config/opencode/opencode.json .config/uwsm .config/environment.d .config/git
-  .local/bin/nwg-dock-hyprland-dnd .local/bin/omarchy-hwcheck .local/bin/omarchy-session .local/bin/omarchy-backup
+  .local/bin/omarchy-hwcheck .local/bin/omarchy-crashai .local/bin/omarchy-lastgood .local/bin/omarchy-session .local/bin/omarchy-backup
   .local/bin/omarchy-restore .local/bin/omarchy-agent-usage-extra .local/bin/omarchy-agent-usage-antigravity
   .local/bin/omarchy-agent-usage-opencode .local/bin/bt-pair-keyboard .local/bin/pad-keepalive .local/bin/bt-autopower .local/bin/gphotos-sync .local/bin/gphotos-setup .local/bin/spotify-bar-setup
-  .cache/nwg-dock-pinned .claude/CLAUDE.md .claude/omarchy.md .claude/agents .claude/skills/omarchy-hardware
+  .claude/CLAUDE.md .claude/omarchy.md .claude/agents .claude/skills/omarchy-hardware
   "Documents/Obsidian Vault/Agentes" .local/bin/agentes-kb-sync
   .ssh .gnupg
 )
@@ -185,7 +185,9 @@ cmd_full() {
   (cd "$REPO_DIR" && { contrib/omarchy/drivers/install.sh || echo "drivers/install.sh reported problems; see ~/.local/state/omarchy-drivers/"; } &&
     { contrib/omarchy/drivers/pad-keepalive/install.sh || echo "pad-keepalive/install.sh failed (go?); the rest continues"; } &&
     { contrib/omarchy/drivers/bt-autopower/install.sh || echo "bt-autopower/install.sh failed; the rest continues"; } &&
-    contrib/omarchy/install.sh && contrib/omarchy/hwcheck/install.sh && contrib/omarchy/bar/install.sh --host) || true
+    { contrib/omarchy/lastgood/install.sh || echo "lastgood/install.sh failed; the rest continues"; } &&
+    { contrib/omarchy/crashai/install.sh || echo "crashai/install.sh failed (go?); the rest continues"; } &&
+    contrib/omarchy/hwcheck/install.sh && contrib/omarchy/bar/install.sh --host) || true
   echo "== 7. services"
   systemctl --user daemon-reload
   [[ -f $sys/user-units.txt ]] && xargs -r systemctl --user enable <"$sys/user-units.txt" 2>/dev/null

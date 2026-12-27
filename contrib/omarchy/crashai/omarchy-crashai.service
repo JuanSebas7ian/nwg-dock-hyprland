@@ -1,0 +1,7 @@
+[Unit]
+Description=Crash diagnosis: look for new crashes and hard resets (omarchy-crashai)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/omarchy-crashai check --notify
+Nice=10

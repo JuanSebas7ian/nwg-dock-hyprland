@@ -1,0 +1,9 @@
+[Unit]
+Description=Crash diagnosis after each login and every 5 minutes
+
+[Timer]
+OnStartupSec=60s
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

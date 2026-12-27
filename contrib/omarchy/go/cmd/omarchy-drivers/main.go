@@ -22,6 +22,7 @@ import (
 
 	"omarchy/internal/drivers"
 	"omarchy/internal/jsonout"
+	"omarchy/internal/news"
 )
 
 func run(name string, args ...string) int {
@@ -95,6 +96,8 @@ func main() {
 	case "status":
 		force := len(os.Args) > 2 && os.Args[2] == "--force"
 		jsonout.Print(drivers.Build(drivers.ReadEnv(force)))
+	case "news":
+		jsonout.Print(news.Get(has("--force")))
 	case "update":
 		code := update(len(os.Args) > 2 && os.Args[2] == "--yes")
 		fmt.Print("\nEnter to close.")
@@ -110,7 +113,7 @@ func main() {
 	case "auto":
 		os.Exit(auto(os.Args[2:]))
 	default:
-		fmt.Fprintln(os.Stderr, "usage: omarchy-drivers status [--force] | update [--yes] | firmware | check [--notify] [--quiet] | auto [set <key> <value>]")
+		fmt.Fprintln(os.Stderr, "usage: omarchy-drivers status [--force] | news [--force] | update [--yes] | firmware | check [--notify] [--quiet] | auto [set <key> <value>]")
 		os.Exit(2)
 	}
 }
