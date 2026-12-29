@@ -337,7 +337,7 @@ Panel {
                 anchors.rightMargin: Style.space(8)
                 spacing: Style.space(4)
                 Text { width: parent.width; textFormat: Text.PlainText; text: card.modelData.title; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.bodySmall; wrapMode: Text.WordWrap }
-                Text { width: parent.width; textFormat: Text.PlainText; text: root.levelName(card.modelData.level) + " · " + card.modelData.area; color: root.levelColor(card.modelData.level); font.family: root.fontFamily; font.pixelSize: Style.font.caption }
+                Text { width: parent.width; textFormat: Text.PlainText; text: root.levelName(card.modelData.level) + " · " + card.modelData.area + (card.isOpen ? "" : card.modelData.action ? "   ·   Fix ▸ " + card.modelData.action.label : card.modelData.guide ? "   ·   Manual steps ▸" : ""); color: root.levelColor(card.modelData.level); font.family: root.fontFamily; font.pixelSize: Style.font.caption }
                 Text { visible: card.isOpen; width: parent.width; textFormat: Text.PlainText; text: card.modelData.evidence; color: Theme.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.WrapAnywhere }
                 Text { visible: card.isOpen; width: parent.width; textFormat: Text.PlainText; text: "→ " + card.modelData.fix; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.WordWrap }
                 Repeater {

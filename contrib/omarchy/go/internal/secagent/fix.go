@@ -100,11 +100,7 @@ func (e Env) plan(f Finding) (*Action, []string) {
 		return &Action{"group", "Remove from " + g, "Abre una terminal que ejecuta «sudo gpasswd -d» para sacarte del grupo " + g + ". " + warn + " Se puede deshacer."},
 			[]string{"Después cierra sesión para que surta efecto."}
 	case strings.HasPrefix(k, "pkg-"), strings.HasPrefix(k, "kev-"), strings.HasPrefix(k, "exploited-"):
-		var guide []string
-		if strings.HasPrefix(k, "exploited-") {
-			guide = []string{"Este aviso sale por el nombre del programa, no por tu versión: si ya actualizaste, márcalo como aceptado."}
-		}
-		return &Action{"update", "Open update", "Abre «omarchy update» en una terminal; tú confirmas. Omarchy crea antes un punto de restauración."}, guide
+		return &Action{"update", "Open update", "Abre «omarchy update» en una terminal; tú confirmas. Omarchy crea antes un punto de restauración."}, nil
 	case strings.HasPrefix(k, "git-"):
 		return &Action{"check", "Check authors", "Mira quién escribió esos archivos en el historial de git. No los abre ni cambia nada."},
 			[]string{"Si tienen claves tuyas: cámbialas primero y sácalas del historial."}

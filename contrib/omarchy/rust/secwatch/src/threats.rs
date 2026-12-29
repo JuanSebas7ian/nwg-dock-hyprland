@@ -111,24 +111,85 @@ pub fn days(y: i64, m: i64, d: i64) -> i64 {
     era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
 }
 
-/// Vulnerabilities CISA added in the last 30 days that touch installed software.
-pub fn exploited_lately(kev: &Value, have: &Installed, now: i64) -> Vec<Value> {
-    let mut by_pkg: BTreeMap<&str, Vec<(String, String)>> = BTreeMap::new();
-    for v in kev["vulnerabilities"].as_array().into_iter().flatten() {
+/// CVE ids CISA added in the last 30 days: all of them, so asking NVD about them says nothing about this PC.
+pub fn recent(kev: &Value, now: i64) -> Vec<&Value> {
+    kev["vulnerabilities"].as_array().into_iter().flatten().filter(|v| {
         let p: Vec<i64> = v["dateAdded"].as_str().unwrap_or("").split('-').filter_map(|x| x.parse().ok()).collect();
-        if p.len() != 3 || now / DAY - days(p[0], p[1], p[2]) > 30 {
-            continue;
-        }
-        let what = format!(" {} {} ", v["vendorProject"].as_str().unwrap_or(""), v["product"].as_str().unwrap_or("")).to_lowercase();
-        if let Some((_, pkg)) = SOFTWARE.iter().find(|(word, pkg)| what.contains(&format!(" {word} ")) && have.all.contains_key(*pkg)) {
-            by_pkg.entry(pkg).or_default().push((v["cveID"].as_str().unwrap_or("").to_string(), v["dateAdded"].as_str().unwrap_or("").to_string()));
+        p.len() == 3 && now / DAY - days(p[0], p[1], p[2]) <= 30
+    }).collect()
+}
+
+pub fn is_cve(id: &str) -> bool {
+    let p: Vec<&str> = id.split('-').collect();
+    p.len() == 3 && p[0] == "CVE" && p[1..].iter().all(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// "7.3.6.arch1-2" -> "7.3.6": the upstream part, which is what NVD ranges speak of.
+pub fn upstream(version: &str) -> String {
+    let v = version.rsplit_once(':').map_or(version, |(_, v)| v);
+    v.split(['-', '+']).next().unwrap_or("").split('.').take_while(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit())).collect::<Vec<_>>().join(".")
+}
+
+fn cpe_name(pkg: &str) -> &str {
+    match pkg {
+        "linux" => "linux_kernel",
+        "google-chrome" => "chrome",
+        other => other,
+    }
+}
+
+/// Does NVD's record say this version is affected? None: it does not say.
+pub fn affected(nvd: &Value, pkg: &str, version: &str, older: &dyn Fn(&str, &str) -> bool) -> Option<bool> {
+    let (name, v) = (cpe_name(pkg), upstream(version));
+    let mut bounded = false;
+    for c in nvd["vulnerabilities"][0]["cve"]["configurations"].as_array().into_iter().flatten() {
+        for node in c["nodes"].as_array().into_iter().flatten() {
+            for m in node["cpeMatch"].as_array().into_iter().flatten() {
+                let part: Vec<&str> = m["criteria"].as_str().unwrap_or("").split(':').collect();
+                if m["vulnerable"] != json!(true) || part.get(4) != Some(&name) {
+                    continue;
+                }
+                let bound = |k: &str| m[k].as_str();
+                let (from, after, below, upto) = (bound("versionStartIncluding"), bound("versionStartExcluding"), bound("versionEndExcluding"), bound("versionEndIncluding"));
+                if below.is_none() && upto.is_none() {
+                    if part.get(5) == Some(&v.as_str()) {
+                        return Some(true);
+                    }
+                    if part.get(5) == Some(&"*") {
+                        return None; // "every version": not enough to tell
+                    }
+                    continue;
+                }
+                bounded = true;
+                let inside = from.is_none_or(|x| !older(&v, x)) && after.is_none_or(|x| older(x, &v))
+                    && below.is_none_or(|x| older(&v, x)) && upto.is_none_or(|x| !older(x, &v));
+                if inside {
+                    return Some(true);
+                }
+            }
         }
     }
-    by_pkg.into_iter().map(|(pkg, list)| {
-        item(format!("exploited-{pkg}-{}", list[0].0), "medium", "exploited", format!("Se está explotando un fallo reciente de {pkg}"),
-            format!("{}; tienes {}", list.iter().map(|(c, d)| format!("{c} ({d})")).collect::<Vec<_>>().join(", "), have.all[pkg]),
-            "Comprueba que esté en la última versión.", "https://www.cisa.gov/known-exploited-vulnerabilities-catalog".into())
-    }).collect()
+    bounded.then_some(false)
+}
+
+/// Recently exploited vulnerabilities that touch the installed versions. What NVD says is already fixed is dropped.
+pub fn exploited_lately(kev: &Value, have: &Installed, now: i64, nvd: &dyn Fn(&str) -> Value, older: &dyn Fn(&str, &str) -> bool) -> Vec<Value> {
+    let mut out = Vec::new();
+    for v in recent(kev, now) {
+        let what = format!(" {} {} ", v["vendorProject"].as_str().unwrap_or(""), v["product"].as_str().unwrap_or("")).to_lowercase();
+        let Some((_, pkg)) = SOFTWARE.iter().find(|(word, pkg)| what.contains(&format!(" {word} ")) && have.all.contains_key(*pkg)) else { continue };
+        let (cve, added) = (v["cveID"].as_str().unwrap_or(""), v["dateAdded"].as_str().unwrap_or(""));
+        let url = format!("https://nvd.nist.gov/vuln/detail/{cve}");
+        let evidence = format!("{cve} (explotada, añadida {added}); tienes {pkg} {}", have.all[*pkg]);
+        match affected(&nvd(cve), pkg, &have.all[*pkg], older) {
+            Some(false) => {}
+            Some(true) => out.push(item(format!("exploited-{pkg}-{cve}"), "high", "exploited",
+                format!("Tu versión de {pkg} tiene un fallo que se está explotando"), evidence, "omarchy update", url)),
+            None => out.push(item(format!("unsure-{pkg}-{cve}"), "info", "exploited",
+                format!("{pkg}: fallo explotado sin rango de versiones publicado"), evidence, "Mantenlo actualizado.", url)),
+        }
+    }
+    out
 }
 
 fn tag<'a>(block: &'a str, name: &str) -> &'a str {
@@ -214,10 +275,20 @@ mod tests {
             {"cveID":"CVE-a","vendorProject":"Linux","product":"Kernel","dateAdded":"2026-12-20"},
             {"cveID":"CVE-b","vendorProject":"Linux","product":"Kernel","dateAdded":"2026-10-01"},
             {"cveID":"CVE-c","vendorProject":"Digital","product":"Gizmo","dateAdded":"2026-12-20"}]});
-        let out = exploited_lately(&kev, &have(), now);
-        assert_eq!(out.len(), 1);
+        let older = |a: &str, b: &str| {
+            let n = |x: &str| x.split('.').map(|p| p.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+            n(a) < n(b)
+        };
+        let range = |from: &str, below: &str| json!({"vulnerabilities":[{"cve":{"configurations":[{"nodes":[{"cpeMatch":[
+            {"vulnerable":true,"criteria":"cpe:2.3:o:linux:linux_kernel:*:*:*:*:*:*:*:*","versionStartIncluding":from,"versionEndExcluding":below}]}]}]}}]});
+        let run = |r: Value| exploited_lately(&kev, &have(), now, &|_| r.clone(), &older);
+        assert!(run(range("4.5", "7.0.13")).is_empty(), "already fixed here");
+        let out = run(range("7.0", "7.4"));
+        assert_eq!((out.len(), out[0]["level"].as_str()), (1, Some("high")));
         assert!(out[0]["evidence"].as_str().unwrap().contains("CVE-a"));
-        assert!(!out[0]["evidence"].as_str().unwrap().contains("CVE-b"));
+        assert_eq!(run(Value::Null)[0]["level"], "info", "unknown is not an alarm");
+        assert_eq!(upstream("1:7.3.6.arch1-2"), "7.3.6");
+        assert!(is_cve("CVE-2026-1") && !is_cve("CVE-2026-1/../x"));
     }
 
     #[test]

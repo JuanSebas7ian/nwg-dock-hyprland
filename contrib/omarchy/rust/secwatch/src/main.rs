@@ -56,6 +56,37 @@ fn update() -> bool {
     all
 }
 
+/// Version ranges from NVD for every recently exploited CVE (all of them, not only ours). Cached; one request every
+/// 7 s, the public limit. A record still without ranges is asked again the next day.
+fn ranges() {
+    let dir = cache().join("nvd");
+    let _ = fs::create_dir_all(&dir);
+    let kev = parsed("kev");
+    for v in threats::recent(&kev, now()) {
+        let id = v["cveID"].as_str().unwrap_or("");
+        let path = dir.join(id);
+        let have = age(&path);
+        if !threats::is_cve(id) || have.is_some_and(|a| a < 86_400 || fs::read_to_string(&path).unwrap_or_default().contains("cpeMatch")) {
+            continue;
+        }
+        let tmp = dir.join(format!("{id}.tmp"));
+        let ok = Command::new("curl")
+            .args(["-q", "-fsS", "--proto", "=https", "--tlsv1.2", "--max-time", "30", "--max-filesize", "5000000", "-A", "omarchy-secwatch", "-o"])
+            .arg(&tmp).arg(format!("https://services.nvd.nist.gov/rest/json/cves/2.0?cveId={id}"))
+            .status().is_ok_and(|s| s.success());
+        if ok {
+            let _ = fs::rename(&tmp, &path);
+        } else {
+            let _ = fs::remove_file(&tmp);
+        }
+        thread::sleep(Duration::from_secs(7));
+    }
+}
+
+fn nvd(id: &str) -> Value {
+    if threats::is_cve(id) { parsed(&format!("nvd/{id}")) } else { Value::Null }
+}
+
 fn pacman(args: &[&str]) -> Vec<(String, String)> {
     let out = Command::new("pacman").args(args).env("LC_ALL", "C").output().map(|o| o.stdout).unwrap_or_default();
     String::from_utf8_lossy(&out).lines().filter_map(|l| l.split_once(' ').map(|(a, b)| (a.to_string(), b.to_string()))).collect()
@@ -75,7 +106,7 @@ fn matching() -> std::io::Result<usize> {
     };
     let (kev, tracker) = (parsed("kev"), parsed("arch"));
     let mut items = threats::arch(&tracker, &threats::kev_ids(&kev), &have, &older);
-    items.extend(threats::exploited_lately(&kev, &have, now()));
+    items.extend(threats::exploited_lately(&kev, &have, now(), &nvd, &older));
     items.extend(threats::news(&read("archnews"), "Noticias de Arch", &have, now()));
     items.extend(threats::news(&read("aur"), "Lista aur-general", &have, now()));
     let sources: Vec<Value> = FEEDS.iter().map(|(id, name, url)| {
@@ -107,6 +138,7 @@ fn daemon() {
         if stale && now() - tried >= RETRY_EVERY as i64 {
             tried = now();
             update();
+            ranges();
             fetched = true;
         }
         // packages changed (and pacman is done), new data, or a day without a look
@@ -129,13 +161,18 @@ fn main() {
         std::process::exit(1);
     };
     match env::args().nth(1).as_deref() {
-        Some("update") => std::process::exit(i32::from(!update())),
+        Some("update") => {
+            let ok = update();
+            ranges();
+            std::process::exit(i32::from(!ok))
+        }
         Some("match") => match matching() {
             Ok(n) => println!("{n} avisos -> {}", output().display()),
             Err(e) => fail(e),
         },
         Some("once") => {
             let fresh = update();
+            ranges();
             if let Err(e) = matching() {
                 fail(e);
             }
