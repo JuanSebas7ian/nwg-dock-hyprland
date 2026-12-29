@@ -29,6 +29,7 @@ func key(cipher string) string {
 func fake(t *testing.T) Env {
 	home := t.TempDir()
 	_ = os.Chmod(home, 0o700)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local/state")) // never the real state
 	return Env{Home: home, State: filepath.Join(home, ".local/state"), Now: func() time.Time { return time.Unix(1_800_000_000, 0) },
 		Run: func(name string, args ...string) (string, error) {
 			switch name {

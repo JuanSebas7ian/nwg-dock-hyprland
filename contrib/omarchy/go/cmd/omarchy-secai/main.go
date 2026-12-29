@@ -9,16 +9,19 @@
 //	refresh              download the threat lists now and check again
 //	json [--refresh]     everything as JSON: the contract for the panel and other programs
 //	ask --json "question"      the answer as JSON
-//	tighten <key>        the one repair, for a reported credential file
+//	fix <key>            run the action a finding offers (the panel's click)
+//	undo <key>           revert it
 package main
 
 import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -157,6 +160,75 @@ func emit(v any) {
 	fmt.Println(string(b))
 }
 
+// window runs a command in Omarchy's floating terminal, detached.
+func window(command string) error {
+	cmd := exec.Command("uwsm-app", "--", "omarchy-launch-floating-terminal-with-presentation", command)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd.Start()
+}
+
+func quoted(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+func fix(e s.Env, key string) (string, error) {
+	r := scan(e)
+	for _, f := range r.Findings {
+		if f.Key != key || f.Action == nil {
+			continue
+		}
+		switch f.Action.Kind {
+		case "update":
+			return "Se abrió la actualización en una terminal.", window("omarchy update")
+		case "group":
+			self, _ := os.Executable()
+			return "Se abrió una terminal: escribe tu clave ahí.", window(quoted(self) + " run-root remove " + quoted(key))
+		case "chrome":
+			return "Copiado: pégalo en la barra de direcciones de Chrome.", exec.Command("wl-copy", "chrome://extensions").Run()
+		}
+	}
+	return s.Fix(e, r, key)
+}
+
+func undo(e s.Env, key string) (string, error) {
+	if s.Groups[key] != "" {
+		self, _ := os.Executable()
+		return "Se abrió una terminal: escribe tu clave ahí.", window(quoted(self) + " run-root add " + quoted(key))
+	}
+	return s.Undo(e, key)
+}
+
+// runRoot is what the terminal runs: the two fixed group commands, with sudo asking there.
+func runRoot(e s.Env, op, key string) error {
+	group := s.Groups[key]
+	me, err := user.Current()
+	if group == "" || err != nil || (op != "remove" && op != "add") {
+		return errors.New("orden no válida")
+	}
+	flag, past := "-d", "quitado de"
+	if op == "add" {
+		flag, past = "-a", "devuelto a"
+	}
+	cmd := exec.Command("sudo", "gpasswd", flag, me.Username, group)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+	if op == "remove" {
+		s.Record(s.Done{Key: key, Kind: "group", Label: "Removed from group " + group, At: e.Now().Unix()})
+	} else {
+		s.Forget(key)
+	}
+	fmt.Printf("\nUsuario %s el grupo %s. Cierra sesión para que surta efecto.\n", past, group)
+	return nil
+}
+
+func report(msg string, err error) {
+	if err != nil {
+		fmt.Println(err)
+		os.Exit(1)
+	}
+	fmt.Println(msg)
+}
+
 // document is schema 1 of the interface (see contrib/omarchy/secai/INTERFACE.md).
 func document(e s.Env, r s.Report) {
 	done := e.Reviews()
@@ -168,7 +240,7 @@ func document(e s.Env, r s.Report) {
 	t := e.Threats()
 	choice := agentkit.Pick(context.Background(), agentkit.Load(), "security")
 	emit(map[string]any{"schema": 1, "ok": true, "report": r, "accounts": list, "sources": t.Sources, "intelAt": t.At,
-		"model": choice.Model.Name, "suggestions": s.Suggestions})
+		"model": choice.Model.Name, "suggestions": s.Suggestions, "done": s.History()})
 }
 
 func refresh(e s.Env) {
@@ -209,13 +281,15 @@ func main() {
 		fmt.Print(s.Text(scan(e)))
 	case cmd == "ask" && len(args) == 2 && args[0] == "--json":
 		askJSON(scan(e), args[1])
-	case cmd == "tighten" && len(args) == 1:
-		msg, err := s.Tighten(scan(e), args[0])
-		if err != nil {
+	case (cmd == "fix" || cmd == "tighten") && len(args) == 1:
+		report(fix(e, args[0]))
+	case cmd == "undo" && len(args) == 1:
+		report(undo(e, args[0]))
+	case cmd == "run-root" && len(args) == 2:
+		if err := runRoot(e, args[0], args[1]); err != nil {
 			fmt.Println(err)
 			os.Exit(1)
 		}
-		fmt.Println(msg)
 	case cmd == "ask" && len(args) > 0:
 		ask(scan(e), strings.Join(args, " "))
 	case cmd == "accounts":
@@ -228,7 +302,7 @@ func main() {
 	case cmd == "notify" && len(args) == 1:
 		notify(args[0])
 	default:
-		fmt.Fprintln(os.Stderr, "usage: omarchy-secai scan|open|json|refresh|ask <q>|accounts [done|undo <id>]|accept|unaccept <key>|tighten <key>|watch")
+		fmt.Fprintln(os.Stderr, "usage: omarchy-secai scan|open|json|refresh|ask <q>|accounts [done|undo <id>]|accept|unaccept <key>|fix <key>|undo <key>|watch")
 		os.Exit(2)
 	}
 }

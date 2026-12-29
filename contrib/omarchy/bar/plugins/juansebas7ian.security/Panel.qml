@@ -8,8 +8,8 @@ import qs.Ui
 import "ui"
 
 // Security: the face of the local security agent. Everything comes from `omarchy-secai json` (schema 1); the icon only
-// watches report.json. The model explains; it cannot change anything. The single repair (close a credential file's
-// permissions) and "accept this risk" are clicks.
+// watches report.json. The model explains; it cannot change anything. Fixes (a closed list, previewed, reversible where
+// possible) and "accept this risk" are clicks.
 Panel {
   id: root
   moduleName: "juansebas7ian.security"
@@ -340,15 +340,39 @@ Panel {
                 Text { width: parent.width; textFormat: Text.PlainText; text: root.levelName(card.modelData.level) + " · " + card.modelData.area; color: root.levelColor(card.modelData.level); font.family: root.fontFamily; font.pixelSize: Style.font.caption }
                 Text { visible: card.isOpen; width: parent.width; textFormat: Text.PlainText; text: card.modelData.evidence; color: Theme.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.WrapAnywhere }
                 Text { visible: card.isOpen; width: parent.width; textFormat: Text.PlainText; text: "→ " + card.modelData.fix; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.WordWrap }
+                Repeater {
+                  model: card.isOpen && card.modelData.guide ? card.modelData.guide : []
+                  Text { required property string modelData; width: inner.width; textFormat: Text.PlainText; text: "• " + modelData; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.WordWrap }
+                }
+                // what the button will do, before it is pressed
+                Text { visible: card.isOpen && !!card.modelData.action; width: parent.width; textFormat: Text.PlainText; text: card.modelData.action ? "Fix: " + card.modelData.action.preview : ""; color: root.foreground; opacity: 0.8; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.WordWrap }
                 Flow {
                   visible: card.isOpen
                   width: parent.width
                   spacing: Style.space(4)
-                  Chip { visible: !!card.modelData.path; label: "Close permissions"; onClicked: root.act(["tighten", card.modelData.key]) }
+                  Chip { visible: !!card.modelData.action; on: true; label: card.modelData.action ? card.modelData.action.label : ""; onClicked: root.act(["fix", card.modelData.key]) }
+                  Chip { visible: card.modelData.key === "accounts-due"; on: true; label: "Go to Accounts"; onClicked: root.tab = "accounts" }
                   Chip { visible: !!card.modelData.url; label: "Read more"; onClicked: root.web(card.modelData.url) }
                   Chip { label: "✦ Explain"; onClicked: root.ask("Explica este hallazgo y cómo arreglarlo: " + card.modelData.title) }
                   Chip { visible: card.modelData.level !== "critical"; label: "Accept risk"; onClicked: root.act(["accept", card.modelData.key]) }
                 }
+              }
+            }
+          }
+          // ---------------------------------------- changes made, each with its way back
+          Column {
+            visible: root.tab === "findings" && !!root.info && !!root.info.done && root.info.done.length > 0
+            width: parent.width
+            spacing: Style.space(4)
+            Text { text: "Done by the agent"; color: Theme.dim; font.family: root.fontFamily; font.pixelSize: Style.font.caption }
+            Repeater {
+              model: root.info && root.info.done ? root.info.done : []
+              RowLayout {
+                required property var modelData
+                width: body.width
+                spacing: Style.space(6)
+                Text { Layout.fillWidth: true; textFormat: Text.PlainText; text: "󰄬 " + modelData.label; color: root.foreground; font.family: root.fontFamily; font.pixelSize: Style.font.caption; wrapMode: Text.WrapAnywhere }
+                Chip { label: "Undo"; onClicked: root.act(["undo", modelData.key]) }
               }
             }
           }

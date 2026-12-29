@@ -18,15 +18,17 @@ import (
 )
 
 type Finding struct {
-	Key      string `json:"key"`
-	Level    string `json:"level"` // critical | high | medium | low | info
-	Area     string `json:"area"`
-	Title    string `json:"title"`
-	Evidence string `json:"evidence"`
-	Fix      string `json:"fix"`
-	Path     string `json:"path,omitempty"` // only on findings the permission repair can act on
-	URL      string `json:"url,omitempty"`
-	Accepted bool   `json:"accepted,omitempty"`
+	Key      string   `json:"key"`
+	Level    string   `json:"level"` // critical | high | medium | low | info
+	Area     string   `json:"area"`
+	Title    string   `json:"title"`
+	Evidence string   `json:"evidence"`
+	Fix      string   `json:"fix"`
+	Path     string   `json:"path,omitempty"` // only on findings the permission repair can act on
+	URL      string   `json:"url,omitempty"`
+	Accepted bool     `json:"accepted,omitempty"`
+	Action   *Action  `json:"action,omitempty"` // what the agent can do, on a click
+	Guide    []string `json:"guide,omitempty"`  // what is left to the person
 }
 
 type Report struct {
@@ -101,6 +103,7 @@ func Scan(e Env, accepted map[string]bool) Report {
 	for i := range s.r.Findings {
 		f := &s.r.Findings[i]
 		f.Accepted = accepted[f.Key] && f.Level != "critical"
+		f.Action, f.Guide = e.plan(*f)
 	}
 	sort.SliceStable(s.r.Findings, func(i, j int) bool { return rank[s.r.Findings[i].Level] < rank[s.r.Findings[j].Level] })
 	s.r.Verdict = "clean"
