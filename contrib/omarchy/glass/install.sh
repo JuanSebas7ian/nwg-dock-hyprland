@@ -1,6 +1,6 @@
 #!/bin/bash
-# Frosted glass for the bar's panels, like the dock. Only transparency and blur are set, so the colours keep following
-# the theme. No root. `install.sh` adds it (idempotent), `install.sh --remove` takes it out.
+# Frosted glass and soft corners for the bar's panels, like the dock. Colours keep following the theme; the corners
+# apply to windows too. No root. `install.sh` adds it (idempotent), `install.sh --remove` takes it out.
 set -eu
 CONFIG=${XDG_CONFIG_HOME:-$HOME/.config}
 TOML=$CONFIG/omarchy/shell.toml
@@ -31,6 +31,8 @@ hl.layer_rule({
   blur = true,
   ignore_alpha = 0.3,
 })
+-- Soft corners like the dock's shelf. The panels copy the windows' rounding, so this rounds both.
+hl.config({ decoration = { rounding = 10, rounding_power = 2 } })
 -- <<< omarchy-glass
 LUA
 fi
