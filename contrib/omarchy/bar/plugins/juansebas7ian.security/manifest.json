@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "juansebas7ian.security",
+  "name": "Security",
+  "version": "1.0.0",
+  "author": "juansebas7ian",
+  "license": "MIT",
+  "description": "Local security agent (omarchy-secai + omarchy-secwatch): findings on this PC, published threats that match the installed packages, account reviews, and questions answered by the local model.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "Panel.qml" },
+  "barWidget": {
+    "displayName": "Security",
+    "description": "Left = panel · right = download the threat lists now. Red when there is a high or critical risk.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "center"
+  }
+}

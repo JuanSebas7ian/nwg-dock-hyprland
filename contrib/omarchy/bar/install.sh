@@ -32,6 +32,7 @@ WIDGETS=(
   "juansebas7ian.vpn:omarchy.network"
   "juansebas7ian.iphone:omarchy.bluetooth"
   "juansebas7ian.game:juansebas7ian.memguard"
+  "juansebas7ian.security:omarchy.weather"
 )
 # Clones de widgets de Omarchy: al activarse ocupan el lugar del original con sus mismos ajustes
 # (omarchy plugin disable <clon> devuelve el original). juansebas7ian.clock = reloj + Google Calendar; juansebas7ian.agents = panel de Agents + asistente.
@@ -164,7 +165,7 @@ done
 # --------------------------------------------------------------- backends en Go
 # contrib/omarchy/go: un módulo con un binario por widget. Se prueban antes de
 # instalar; si las pruebas fallan, se conserva el binario anterior.
-GO_TOOLS=(omarchy-game omarchy-iphone omarchy-spotify omarchy-llm omarchy-agent-usage-pi omarchy-drivers opencode-ollama-sync omarchy-agent-usage-opencode omarchy-agent-usage-antigravity omarchy-session bt-pair-keyboard omarchy-gcal gphotos-sync omarchy-vpn omarchy-cloud omarchy-hardwared omarchy-hw omarchy-mem omarchy-ai omarchy-agentsai omarchy-vpnai omarchy-iphoneai omarchy-calai omarchy-gameai)
+GO_TOOLS=(omarchy-game omarchy-iphone omarchy-spotify omarchy-llm omarchy-agent-usage-pi omarchy-drivers opencode-ollama-sync omarchy-agent-usage-opencode omarchy-agent-usage-antigravity omarchy-session bt-pair-keyboard omarchy-gcal gphotos-sync omarchy-vpn omarchy-cloud omarchy-hardwared omarchy-hw omarchy-mem omarchy-ai omarchy-agentsai omarchy-vpnai omarchy-iphoneai omarchy-calai omarchy-gameai omarchy-secai)
 GO_SRC=$(cd "$HERE/../go" && pwd)
 if command -v go >/dev/null; then
   say "Backends en Go (${GO_TOOLS[*]})"
@@ -184,7 +185,7 @@ fi
 
 # --------------------------------------------------------------- demonios en Rust
 # contrib/omarchy/rust: los guardianes del escritorio. Se prueban antes de instalar.
-RUST_TOOLS=(omarchy-freeze-guard omarchy-memguard omarchy-updatewatch)
+RUST_TOOLS=(omarchy-freeze-guard omarchy-memguard omarchy-updatewatch omarchy-secwatch)
 RUST_SRC=$(cd "$HERE/../rust" && pwd)
 if command -v cargo >/dev/null; then
   say "Demonios en Rust (${RUST_TOOLS[*]})"

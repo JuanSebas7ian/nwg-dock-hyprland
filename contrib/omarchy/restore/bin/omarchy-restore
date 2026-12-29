@@ -29,7 +29,7 @@ HEAL_PATHS=(
   .config/systemd/user .config/wireplumber .config/spotifyd .config/spotify-player/app.toml
   .config/rclone/rclone.conf .config/gphotos-sync .config/omarchy-backup .config/omarchy-sysmon .config/omarchy-hardware .config/omarchy-session
   .config/opencode/opencode.json .config/uwsm .config/environment.d .config/git
-  .local/bin/omarchy-hwcheck .local/bin/omarchy-crashai .local/bin/omarchy-lastgood .local/bin/omarchy-session .local/bin/omarchy-backup
+  .local/bin/omarchy-hwcheck .local/bin/omarchy-crashai .local/bin/omarchy-secai .local/bin/omarchy-secwatch .local/bin/omarchy-lastgood .local/bin/omarchy-session .local/bin/omarchy-backup
   .local/bin/omarchy-restore .local/bin/omarchy-agent-usage-extra .local/bin/omarchy-agent-usage-antigravity
   .local/bin/omarchy-agent-usage-opencode .local/bin/bt-pair-keyboard .local/bin/pad-keepalive .local/bin/bt-autopower .local/bin/gphotos-sync .local/bin/gphotos-setup .local/bin/spotify-bar-setup
   .claude/CLAUDE.md .claude/omarchy.md .claude/agents .claude/skills/omarchy-hardware
@@ -187,6 +187,7 @@ cmd_full() {
     { contrib/omarchy/drivers/bt-autopower/install.sh || echo "bt-autopower/install.sh failed; the rest continues"; } &&
     { contrib/omarchy/lastgood/install.sh || echo "lastgood/install.sh failed; the rest continues"; } &&
     { contrib/omarchy/crashai/install.sh || echo "crashai/install.sh failed (go?); the rest continues"; } &&
+    { contrib/omarchy/secai/install.sh || echo "secai/install.sh failed (go?); the rest continues"; } &&
     contrib/omarchy/hwcheck/install.sh && contrib/omarchy/bar/install.sh --host) || true
   echo "== 7. services"
   systemctl --user daemon-reload

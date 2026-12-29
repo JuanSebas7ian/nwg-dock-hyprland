@@ -1,0 +1,12 @@
+[Unit]
+Description=Local security watch: threat lists every 6 h, re-check when packages change (omarchy-secwatch)
+
+[Service]
+ExecStart=%h/.local/bin/omarchy-secwatch daemon
+Restart=on-failure
+RestartSec=60
+Nice=15
+MemoryMax=256M
+
+[Install]
+WantedBy=default.target
