@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+# omarchy-autoupdate: actualización desatendida SOLO de paquetes de bajo riesgo (corre como root, opt-in).
+#
+#   omarchy-autoupdate run [--dry-run]   lo que ejecuta el temporizador (si MODE=safe)
+#   omarchy-autoupdate status            JSON con el último resultado (lo lee el widget y el vigilante)
+#   omarchy-autoupdate enable|disable    MODE=safe|off en /etc/omarchy/autoupdate.conf (necesita root: pkexec)
+#
+# Diseño (por qué es seguro hacerlo sin contraseña):
+#  - El script, la configuración y la lista de exclusiones son de root: nada que controle un proceso del usuario
+#    cambia lo que se instala. No ejecuta ~/.config/omarchy/hooks ni nada del usuario.
+#  - TODO O NADA: si entre los pendientes hay UN paquete delicado (kernel, NVIDIA/CUDA, firmware, systemd, arranque,
+#    Mesa, Hyprland/shell, Omarchy, paquetes de seguridad/red…) no instala nada y deja el aviso para aprobarlo tú con
+#    `omarchy update` (que además hace migraciones y la comprobación de compatibilidad).
+#  - Antes de instalar: comprueba compatibilidad (omarchy-compat preflight debe dar 0), espacio libre, que no haya
+#    otro pacman/yay/juego en curso y crea un snapshot de snapper; si el snapshot falla, no instala.
+#  - Solo repositorios oficiales (nunca AUR ni mise: necesitan makepkg/usuario).
+#  - Si la última ejecución falló, no reintenta durante 24 h.
+# Omarchy bloquea `pacman -Syu` directo (omarchy-update-pacman-guard) porque `omarchy update` hace más cosas; aquí se
+# usa OMARCHY_UPDATE_PACMAN=1 solo después de descartar todo lo que necesitaría esas cosas.
+set -uo pipefail
+
+CONF=/etc/omarchy/autoupdate.conf
+STATE_DIR=/var/lib/omarchy/autoupdate
+COMPAT=/usr/local/lib/omarchy/omarchy-compat
+PACMAN_LOCK=/var/lib/pacman/db.lck
+if ((EUID == 0)); then
+  export PATH=/usr/local/sbin:/usr/local/bin:/usr/bin
+else # solo las pruebas (sin root) pueden redirigir rutas; como root se ignoran estas variables
+  CONF=${AU_CONF:-$CONF}
+  STATE_DIR=${AU_STATE_DIR:-$STATE_DIR}
+  COMPAT=${AU_COMPAT:-$COMPAT}
+  PACMAN_LOCK=${AU_PACMAN_LOCK:-$PACMAN_LOCK}
+fi
+STATUS=$STATE_DIR/status.json
+LOG=$STATE_DIR/last.log
+
+# Paquetes que NUNCA se actualizan solos (regex ERE sobre el nombre completo).
+SENSITIVE='linux|linux-[a-z0-9-]+|[a-z0-9-]+-dkms|nvidia[a-z0-9-]*|lib32-nvidia[a-z0-9-]*|cuda[a-z0-9-]*|cudnn|nccl|linux-firmware[a-z0-9-]*|[a-z0-9]+-ucode|mkinitcpio[a-z0-9-]*|limine[a-z0-9-]*|refind|grub|efibootmgr|systemd[a-z0-9-]*|libsystemd|glibc|lib32-glibc|gcc-libs|pacman[a-z0-9-]*|archlinux-keyring|omarchy[a-z0-9-]*|hypr[a-z0-9-]*|aquamarine|quickshell[a-z0-9-]*|mesa[a-z0-9-]*|lib32-mesa[a-z0-9-]*|vulkan-[a-z0-9-]+|libdrm|xorg-xwayland|plymouth[a-z0-9-]*|sddm[a-z0-9-]*|uwsm|cryptsetup|btrfs-progs|snapper[a-z0-9-]*|snap-pac|tpm2-[a-z0-9-]+|ollama[a-z0-9-]*|llama[a-z0-9-]*|ggml[a-z0-9-]*|docker[a-z0-9-]*|containerd|runc|python|bluez[a-z0-9-]*|networkmanager[a-z0-9-]*|wpa_supplicant|iwd|pipewire[a-z0-9-]*|wireplumber|ufw|openssl|openssh|sudo|polkit|fwupd|xpadneo[a-z0-9-]*'
+
+conf_get() { # clave valor-por-defecto
+  local v
+  v=$(grep -E "^$1=" "$CONF" 2>/dev/null | tail -1 | cut -d= -f2- | tr -d ' "')
+  printf '%s' "${v:-$2}"
+}
+
+write_status() { # resultado razón [snapshot] ; usa PKGS y SENS (arrays) y MODE
+  local result=$1 reason=$2 snap=${3:-}
+  mkdir -p "$STATE_DIR"
+  local tmp="$STATUS.tmp.$$"
+  ((${DRY:-0} == 1)) && tmp=/dev/stdout # simulación: solo imprime, no pisa el último resultado real
+  jq -n --arg mode "${MODE:-off}" --arg result "$result" --arg reason "$reason" --arg snap "$snap" \
+    --argjson at "$(date +%s)" --argjson dry "${DRY:-0}" \
+    --argjson pkgs "$(printf '%s\n' "${PKGS[@]:-}" | jq -R . | jq -s 'map(select(length>0))')" \
+    --argjson sens "$(printf '%s\n' "${SENS[@]:-}" | jq -R . | jq -s 'map(select(length>0))')" \
+    '{mode:$mode,result:$result,reason:$reason,at:$at,runId:($at|tostring),dryRun:($dry==1),
+      packages:$pkgs,needsApproval:$sens,snapshot:(if $snap=="" then null else ($snap|tonumber? // $snap) end)}' >"$tmp" || return 1
+  ((${DRY:-0} == 1)) && return 0
+  chmod 644 "$tmp" && mv -f "$tmp" "$STATUS"
+}
+
+set_mode() { # safe|off
+  mkdir -p "$(dirname "$CONF")"
+  if [[ -f $CONF ]] && grep -q '^MODE=' "$CONF"; then
+    sed -i "s/^MODE=.*/MODE=$1/" "$CONF"
+  else
+    printf 'MODE=%s\n' "$1" >>"$CONF"
+  fi
+  chmod 644 "$CONF"
+  echo "MODE=$1"
+}
+
+busy_reason() {
+  [[ -e $PACMAN_LOCK ]] && { echo "pacman está en uso"; return; }
+  pgrep -x pacman >/dev/null && { echo "pacman está en uso"; return; }
+  pgrep -x yay >/dev/null && { echo "yay está en uso"; return; }
+  pgrep -x makepkg >/dev/null && { echo "makepkg está en uso"; return; }
+  pgrep -f '/omarchy-update( |$)' >/dev/null && { echo "omarchy update está en curso"; return; }
+  if command -v gamemoded >/dev/null 2>&1 && gamemoded -s 2>/dev/null | grep -qi 'is active'; then
+    echo "hay un juego en curso (gamemode)"
+    return
+  fi
+  return 0
+}
+
+run() {
+  DRY=0
+  [[ ${1:-} == --dry-run ]] && DRY=1
+  PKGS=()
+  SENS=()
+  MODE=$(conf_get MODE off)
+  [[ $MODE == safe ]] || MODE=off
+  mkdir -p "$STATE_DIR"
+  exec 9>"$STATE_DIR/lock"
+  flock -n 9 || exit 0
+
+  if [[ $MODE != safe && $DRY == 0 ]]; then
+    write_status off "las actualizaciones automáticas están desactivadas"
+    exit 0
+  fi
+  if reason=$(busy_reason) && [[ -n $reason ]]; then
+    write_status skipped "$reason: lo intento en la próxima vuelta"
+    exit 0
+  fi
+  # una ejecución fallida reciente frena los reintentos (no entra en bucle)
+  if [[ $DRY == 0 ]] && [[ -f $STATUS ]]; then
+    prev=$(jq -r '"\(.result) \(.at)"' "$STATUS" 2>/dev/null)
+    if [[ ${prev%% *} == failed ]] && (($(date +%s) - ${prev##* } < 86400)); then
+      write_status failed "la ejecución anterior falló hace menos de 24 h: revisa $LOG y ejecuta 'omarchy-autoupdate run' a mano"
+      exit 0
+    fi
+  fi
+
+  out=$(CHECKUPDATES_DB="$STATE_DIR/checkdb" checkupdates 2>/dev/null)
+  rc=$?
+  if ((rc == 2)); then
+    write_status none "no hay actualizaciones pendientes"
+    exit 0
+  fi
+  if ((rc != 0)); then
+    write_status skipped "no pude consultar los repositorios (¿sin red?)"
+    exit 0
+  fi
+  while IFS= read -r line; do
+    [[ -n $line ]] && PKGS+=("$line")
+  done <<<"$out"
+
+  extra=$(conf_get EXTRA_EXCLUDE "")
+  re="^(${SENSITIVE}${extra:+|$extra})\$"
+  for line in "${PKGS[@]}"; do
+    name=${line%% *}
+    [[ $name =~ $re ]] && SENS+=("$name")
+  done
+  if ((${#SENS[@]} > 0)); then
+    write_status needs-approval "hay paquetes delicados: apruébalo tú con 'omarchy update'"
+    exit 0
+  fi
+  max=$(conf_get MAX_PACKAGES 40)
+  if ((${#PKGS[@]} > max)); then
+    write_status needs-approval "son ${#PKGS[@]} paquetes (más de $max): apruébalo tú con 'omarchy update'"
+    exit 0
+  fi
+  minfree=$(conf_get MIN_FREE_GB 8)
+  free=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+  if ((${free:-0} < minfree)); then
+    write_status skipped "queda poco espacio en / (${free:-?} GB < $minfree GB)"
+    exit 0
+  fi
+  if [[ -x $COMPAT ]]; then
+    "$COMPAT" preflight >"$STATE_DIR/preflight.txt" 2>&1
+    pc=$?
+    if ((pc != 0)); then
+      write_status needs-approval "la comprobación de compatibilidad dio código $pc (ver $STATE_DIR/preflight.txt)"
+      exit 0
+    fi
+  else
+    write_status skipped "falta $COMPAT: no instalo sin la comprobación de compatibilidad"
+    exit 0
+  fi
+  if ((DRY == 1)); then
+    write_status dry-run "se instalarían ${#PKGS[@]} paquetes de bajo riesgo (simulación)"
+    exit 0
+  fi
+
+  snap=$(snapper -c root create -c number -p -d "claude $(date +%F): antes de la actualización automática" 2>>"$LOG") || snap=""
+  if [[ -z $snap ]]; then
+    write_status failed "no se pudo crear el snapshot de root: no instalé nada"
+    exit 1
+  fi
+  failed_before=$(systemctl --failed --no-legend 2>/dev/null | wc -l)
+  {
+    echo "== $(date) · snapshot #$snap · ${#PKGS[@]} paquetes =="
+    printf '%s\n' "${PKGS[@]}"
+  } >"$LOG"
+  OMARCHY_UPDATE_PACMAN=1 pacman -Syu --noconfirm >>"$LOG" 2>&1
+  prc=$?
+  if ((prc != 0)); then
+    write_status failed "pacman terminó con código $prc (log: $LOG); volver atrás: snapshot #$snap en Limine" "$snap"
+    exit 1
+  fi
+  failed_after=$(systemctl --failed --no-legend 2>/dev/null | wc -l)
+  if ((failed_after > failed_before)); then
+    write_status applied "instalado, pero hay servicios fallidos nuevos ($((failed_after - failed_before))): revísalos" "$snap"
+  else
+    write_status applied "instalados ${#PKGS[@]} paquetes de bajo riesgo" "$snap"
+  fi
+}
+
+case "${1:-}" in
+run) shift; run "$@" ;;
+status) cat "$STATUS" 2>/dev/null || echo '{"mode":"off","result":"never"}' ;;
+enable) set_mode safe ;;
+disable) set_mode off ;;
+*)
+  sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'
+  exit 2
+  ;;
+esac

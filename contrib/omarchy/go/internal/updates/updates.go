@@ -1,11 +1,14 @@
 // Package updates is the automatic update check behind the Drivers tab: it
 // decides what is worth telling the user and remembers what it already said.
 //
-// Nothing here changes the system. Applying updates needs root (omarchy update
-// asks for the password, there is no polkit agent) and running it unattended
-// would mean passwordless sudo for a script that executes user hooks as root,
-// so the automatic part is: check, judge the risk, notify once, one click to
-// open the update in a terminal.
+// Nothing here changes the system. Applying updates needs root. By default the
+// automatic part is: check, judge the risk, notify once, one click to open the
+// update in a terminal (omarchy update asks for the password there).
+//
+// Opt-in: a root-owned helper (omarchy-autoupdate, see contrib/omarchy/autoupdate)
+// can install LOW-RISK packages by itself. It never runs anything of the user's
+// and skips everything delicate (kernel, NVIDIA, firmware, boot, Omarchy...);
+// this package only reads what it left (AutoStatus) to tell the user.
 package updates
 
 import (
@@ -73,6 +76,44 @@ func RiskFromCode(code int) string {
 	return RiskUnknown
 }
 
+// Where the root helper (omarchy-autoupdate) keeps its result and where it lives.
+const (
+	AutoStatusPath = "/var/lib/omarchy/autoupdate/status.json"
+	AutoHelperPath = "/usr/local/lib/omarchy/omarchy-autoupdate"
+)
+
+// AutoStatus is what the root helper wrote after its last run.
+type AutoStatus struct {
+	Mode          string   `json:"mode"`   // "safe" (on) or "off"
+	Result        string   `json:"result"` // off, none, skipped, needs-approval, applied, failed, dry-run
+	Reason        string   `json:"reason"`
+	At            int64    `json:"at"`
+	RunID         string   `json:"runId"`
+	DryRun        bool     `json:"dryRun"`
+	Packages      []string `json:"packages"`
+	NeedsApproval []string `json:"needsApproval"`
+	Snapshot      any      `json:"snapshot"`
+}
+
+// LoadAuto reads the helper's status (nil if it is not installed or never ran).
+func LoadAuto(path string) *AutoStatus {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var a AutoStatus
+	if json.Unmarshal(b, &a) != nil || a.RunID == "" && a.Result == "" {
+		return nil
+	}
+	return &a
+}
+
+// AutoInstalled says whether the root helper is installed.
+func AutoInstalled() bool {
+	st, err := os.Stat(AutoHelperPath)
+	return err == nil && !st.IsDir()
+}
+
 // Pkg is a pending package.
 type Pkg struct {
 	Name string `json:"name"`
@@ -82,22 +123,24 @@ type Pkg struct {
 
 // State is ~/.local/state/omarchy-drivers/auto.json.
 type State struct {
-	CheckedAt    int64    `json:"checkedAt"`
-	Total        int      `json:"total"`
-	DriverPkgs   int      `json:"driverPkgs"`
-	Omarchy      *Pkg     `json:"omarchy,omitempty"`
-	Kernel       *Pkg     `json:"kernel,omitempty"`
-	NVIDIA       *Pkg     `json:"nvidia,omitempty"`
-	Reboot       bool     `json:"reboot"`
-	Risk         string   `json:"risk"`
-	RiskLines    []string `json:"riskLines,omitempty"`
-	Signature    string   `json:"signature"`
-	NotifiedSig  string   `json:"notifiedSig,omitempty"`
-	NotifiedAt   int64    `json:"notifiedAt,omitempty"`
-	NotifiedBoot string   `json:"notifiedBoot,omitempty"`
-	Error        string   `json:"error,omitempty"`
-	LastOKCheck  int64    `json:"lastOkCheck,omitempty"`
-	BootID       string   `json:"bootId,omitempty"`
+	CheckedAt    int64       `json:"checkedAt"`
+	Total        int         `json:"total"`
+	DriverPkgs   int         `json:"driverPkgs"`
+	Omarchy      *Pkg        `json:"omarchy,omitempty"`
+	Kernel       *Pkg        `json:"kernel,omitempty"`
+	NVIDIA       *Pkg        `json:"nvidia,omitempty"`
+	Reboot       bool        `json:"reboot"`
+	Risk         string      `json:"risk"`
+	RiskLines    []string    `json:"riskLines,omitempty"`
+	Signature    string      `json:"signature"`
+	NotifiedSig  string      `json:"notifiedSig,omitempty"`
+	NotifiedAt   int64       `json:"notifiedAt,omitempty"`
+	NotifiedBoot string      `json:"notifiedBoot,omitempty"`
+	Auto         *AutoStatus `json:"auto,omitempty"`
+	AutoNotified string      `json:"autoNotified,omitempty"` // runId of the automatic run already announced
+	Error        string      `json:"error,omitempty"`
+	LastOKCheck  int64       `json:"lastOkCheck,omitempty"`
+	BootID       string      `json:"bootId,omitempty"`
 }
 
 // Signature identifies a set of pending updates: same set, same signature,
@@ -124,6 +167,21 @@ type Notice struct {
 func Decide(prev, cur State, cfg Config, now time.Time) (*Notice, State) {
 	next := cur
 	next.NotifiedSig, next.NotifiedAt, next.NotifiedBoot = prev.NotifiedSig, prev.NotifiedAt, prev.NotifiedBoot
+	next.AutoNotified = prev.AutoNotified
+	// What the root helper did by itself is told once per run, whatever the network says now.
+	if a := cur.Auto; a != nil && a.Mode == "safe" && !a.DryRun && a.RunID != "" && a.RunID != prev.AutoNotified {
+		var an *Notice
+		switch a.Result {
+		case "applied":
+			an = &Notice{Title: fmt.Sprintf("%d packages updated automatically", len(a.Packages)), Body: a.Reason + autoSnapshot(a)}
+		case "failed":
+			an = &Notice{Title: "Automatic update failed", Body: a.Reason, Critical: true}
+		}
+		if an != nil {
+			next.AutoNotified = a.RunID
+			return an, next
+		}
+	}
 	if cur.Error != "" || cur.Risk == RiskUnknown {
 		return nil, next // never raise an alarm because the network was down
 	}
@@ -144,6 +202,18 @@ func Decide(prev, cur State, cfg Config, now time.Time) (*Notice, State) {
 		next.NotifiedBoot = cur.BootID
 	}
 	return n, next
+}
+
+func autoSnapshot(a *AutoStatus) string {
+	switch v := a.Snapshot.(type) {
+	case float64:
+		return fmt.Sprintf(" · snapshot #%d to go back", int(v))
+	case string:
+		if v != "" {
+			return " · snapshot #" + v + " to go back"
+		}
+	}
+	return ""
 }
 
 func headline(s State) string {
@@ -169,6 +239,14 @@ func body(s State) string {
 	}
 	if s.DriverPkgs > 0 {
 		p = append(p, fmt.Sprintf("%d driver packages", s.DriverPkgs))
+	}
+	if a := s.Auto; a != nil && a.Mode == "safe" && a.Result == "needs-approval" && len(a.NeedsApproval) > 0 {
+		list := a.NeedsApproval
+		more := ""
+		if len(list) > 4 {
+			list, more = list[:4], fmt.Sprintf(" +%d", len(a.NeedsApproval)-4)
+		}
+		p = append(p, "automatic update skipped, needs your approval: "+strings.Join(list, ", ")+more)
 	}
 	switch s.Risk {
 	case RiskOK:

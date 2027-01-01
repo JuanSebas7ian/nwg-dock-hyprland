@@ -1,7 +1,9 @@
 package updates
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -133,5 +135,103 @@ func TestStateRoundTripAndMissingFiles(t *testing.T) {
 	}
 	if s := LoadState(p); s.Total != 3 || s.Signature != "z" {
 		t.Fatalf("%+v", s)
+	}
+}
+
+func withAuto(s State, a *AutoStatus) State { s.Auto = a; return s }
+
+func TestAutoAppliedIsToldOncePerRun(t *testing.T) {
+	cfg := DefaultConfig()
+	a := &AutoStatus{Mode: "safe", Result: "applied", RunID: "100", Reason: "installed 3 low-risk packages", Packages: []string{"a", "b", "c"}, Snapshot: float64(42)}
+	n, st := Decide(State{}, withAuto(cur("", 0, RiskOK), a), cfg, t0)
+	if n == nil || n.Critical || n.Action || n.Title != "3 packages updated automatically" || st.AutoNotified != "100" {
+		t.Fatalf("%+v %+v", n, st)
+	}
+	if want := "installed 3 low-risk packages · snapshot #42 to go back"; n.Body != want {
+		t.Fatalf("body %q", n.Body)
+	}
+	n, _ = Decide(st, withAuto(cur("", 0, RiskOK), a), cfg, t0.Add(time.Hour))
+	if n != nil {
+		t.Fatalf("the same run was announced twice: %+v", n)
+	}
+	b := *a
+	b.RunID = "200"
+	if n, _ = Decide(st, withAuto(cur("", 0, RiskOK), &b), cfg, t0.Add(2*time.Hour)); n == nil {
+		t.Fatal("a new run must be announced")
+	}
+}
+
+func TestAutoFailureIsCritical(t *testing.T) {
+	a := &AutoStatus{Mode: "safe", Result: "failed", RunID: "7", Reason: "pacman exited 1", Snapshot: "9"}
+	n, _ := Decide(State{}, withAuto(cur("", 0, RiskOK), a), DefaultConfig(), t0)
+	if n == nil || !n.Critical || n.Title != "Automatic update failed" {
+		t.Fatalf("%+v", n)
+	}
+}
+
+func TestAutoToldEvenIfNetworkIsDown(t *testing.T) {
+	c := cur("", 0, RiskUnknown)
+	c.Error = "offline"
+	a := &AutoStatus{Mode: "safe", Result: "applied", RunID: "5", Packages: []string{"x"}}
+	if n, _ := Decide(State{}, withAuto(c, a), DefaultConfig(), t0); n == nil {
+		t.Fatal("something already installed must be reported even if this check was offline")
+	}
+}
+
+func TestAutoIgnoredWhenOffOrDryRunOrNotApplied(t *testing.T) {
+	cfg := DefaultConfig()
+	for _, a := range []*AutoStatus{
+		{Mode: "off", Result: "applied", RunID: "1"},
+		{Mode: "safe", Result: "applied", RunID: "1", DryRun: true},
+		{Mode: "safe", Result: "none", RunID: "1"},
+		{Mode: "safe", Result: "skipped", RunID: "1"},
+		{Mode: "safe", Result: "applied"}, // no run id: nothing to remember it by
+	} {
+		if n, st := Decide(State{}, withAuto(cur("", 0, RiskOK), a), cfg, t0); n != nil || st.AutoNotified != "" {
+			t.Fatalf("%+v must say nothing: %+v", a, n)
+		}
+	}
+}
+
+func TestNeedsApprovalNamesThePackages(t *testing.T) {
+	a := &AutoStatus{Mode: "safe", Result: "needs-approval", RunID: "3", NeedsApproval: []string{"linux", "nvidia-utils", "mesa", "systemd", "glibc", "pacman"}}
+	n, st := Decide(State{}, withAuto(cur("a", 9, RiskOK), a), DefaultConfig(), t0)
+	if n == nil || !n.Action || n.Critical {
+		t.Fatalf("%+v", n)
+	}
+	want := "automatic update skipped, needs your approval: linux, nvidia-utils, mesa, systemd +2"
+	if !strings.Contains(n.Body, want) {
+		t.Fatalf("body %q lacks %q", n.Body, want)
+	}
+	if st.AutoNotified != "" {
+		t.Fatal("a skipped run is not an announcement of its own")
+	}
+	// automatic off: the plain notice, without talking about an automatic update
+	a.Mode = "off"
+	n, _ = Decide(State{}, withAuto(cur("a", 9, RiskOK), a), DefaultConfig(), t0)
+	if n == nil || strings.Contains(n.Body, "automatic") {
+		t.Fatalf("%+v", n)
+	}
+}
+
+func TestLoadAuto(t *testing.T) {
+	dir := t.TempDir()
+	if LoadAuto(filepath.Join(dir, "none.json")) != nil {
+		t.Fatal("missing file")
+	}
+	bad := filepath.Join(dir, "bad.json")
+	_ = os.WriteFile(bad, []byte("{not json"), 0o644)
+	if LoadAuto(bad) != nil {
+		t.Fatal("invalid json")
+	}
+	ok := filepath.Join(dir, "ok.json")
+	_ = os.WriteFile(ok, []byte(`{"mode":"safe","result":"applied","runId":"9","packages":["a"],"needsApproval":[],"snapshot":42}`), 0o644)
+	a := LoadAuto(ok)
+	if a == nil || a.Mode != "safe" || a.RunID != "9" || len(a.Packages) != 1 || autoSnapshot(a) != " · snapshot #42 to go back" {
+		t.Fatalf("%+v", a)
+	}
+	_ = os.WriteFile(ok, []byte(`{"mode":"off","result":"never"}`), 0o644)
+	if a := LoadAuto(ok); a == nil || a.Result != "never" {
+		t.Fatalf("%+v", a)
 	}
 }

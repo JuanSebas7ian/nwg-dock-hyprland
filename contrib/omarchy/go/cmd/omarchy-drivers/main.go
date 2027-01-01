@@ -113,7 +113,7 @@ func main() {
 	case "auto":
 		os.Exit(auto(os.Args[2:]))
 	default:
-		fmt.Fprintln(os.Stderr, "usage: omarchy-drivers status [--force] | news [--force] | update [--yes] | firmware | check [--notify] [--quiet] | auto [set <key> <value>]")
+		fmt.Fprintln(os.Stderr, "usage: omarchy-drivers status [--force] | news [--force] | update [--yes] | firmware | check [--notify] [--quiet] | auto [set <key> <value> | mode <ask|safe>]")
 		os.Exit(2)
 	}
 }
@@ -145,6 +145,7 @@ func check(notify, quiet bool) int {
 	st := drivers.Build(e)
 	cur := updates.FromEnv(st, e, now)
 	cur.BootID = bootID()
+	cur.Auto = updates.LoadAuto(updates.AutoStatusPath)
 	if cur.Error == "" {
 		cur.LastOKCheck = now.Unix()
 		var lines []string
@@ -167,6 +168,7 @@ func check(notify, quiet bool) int {
 		sendNotice(*n)
 	} else if n != nil {
 		next.NotifiedSig, next.NotifiedAt, next.NotifiedBoot = prev.NotifiedSig, prev.NotifiedAt, prev.NotifiedBoot
+		next.AutoNotified = prev.AutoNotified
 	}
 	if err := updates.SaveState(statePath, next); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -218,12 +220,33 @@ func auto(args []string) int {
 		}
 		cfg = c
 	}
+	if len(args) > 0 && args[0] == "mode" {
+		// ask (default): the update waits for your approval. safe: the root helper installs low-risk
+		// packages by itself. Changing it needs root, so it goes through pkexec (Omarchy's polkit agent).
+		if len(args) != 2 || (args[1] != "safe" && args[1] != "ask") {
+			fmt.Fprintln(os.Stderr, "usage: omarchy-drivers auto mode <ask|safe>")
+			return 2
+		}
+		if !updates.AutoInstalled() {
+			fmt.Fprintln(os.Stderr, "automatic updates are not installed: sudo contrib/omarchy/autoupdate/install.sh")
+			return 1
+		}
+		verb := "disable"
+		if args[1] == "safe" {
+			verb = "enable"
+		}
+		if out, err := exec.Command("pkexec", updates.AutoHelperPath, verb).CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "could not change the mode: %v %s\n", err, strings.TrimSpace(string(out)))
+			return 1
+		}
+	}
 	st := updates.LoadState(statePath)
 	next := int64(0)
 	if cfg.AutoCheck {
 		next = st.CheckedAt + int64(cfg.IntervalHours)*3600
 	}
-	out, _ := json.Marshal(map[string]any{"config": cfg, "state": st, "nextCheckAt": next})
+	autoUpdate := map[string]any{"installed": updates.AutoInstalled(), "status": updates.LoadAuto(updates.AutoStatusPath)}
+	out, _ := json.Marshal(map[string]any{"config": cfg, "state": st, "nextCheckAt": next, "autoUpdate": autoUpdate})
 	fmt.Println(string(out))
 	return 0
 }

@@ -251,7 +251,7 @@ Column {
       Text { text: "Check by itself"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Style.font.bodySmall }
       Text {
         Layout.fillWidth: true
-        text: "A light background service (omarchy-updatewatch) checks for Omarchy, driver and system updates and judges the risk. It never installs anything."
+        text: "A light background service (omarchy-updatewatch) checks for Omarchy, driver and system updates and judges the risk. By default it never installs anything."
         color: Theme.dim
         font.family: Theme.fontFamily
         font.pixelSize: Style.font.caption
@@ -284,6 +284,49 @@ Column {
       onToggled: tab.loadAuto(["set", "notify", checked ? "off" : "on"])
     }
   }
+  // Install mode: ask me first (default) or low-risk updates by themselves (root helper, opt-in).
+  readonly property var au: tab.auto && tab.auto.autoUpdate ? tab.auto.autoUpdate : null
+  readonly property bool autoOn: !!au && !!au.status && au.status.mode === "safe"
+  RowLayout {
+    visible: !!tab.au && tab.au.installed
+    width: parent.width
+    ColumnLayout {
+      Layout.fillWidth: true
+      spacing: 0
+      Text { text: "Install low-risk updates by themselves"; color: Theme.foreground; font.family: Theme.fontFamily; font.pixelSize: Style.font.bodySmall }
+      Text {
+        Layout.fillWidth: true
+        text: tab.autoOn ? "On. Apps and libraries only, all or nothing, after a snapshot. Anything delicate waits for you." : "Off: every update waits for your approval. Turning it on asks for your password once."
+        color: Theme.dim
+        font.family: Theme.fontFamily
+        font.pixelSize: Style.font.caption
+        wrapMode: Text.WordWrap
+      }
+    }
+    ToggleSwitch {
+      checked: tab.autoOn
+      onToggled: tab.loadAuto(["mode", checked ? "ask" : "safe"])
+    }
+  }
+  Pair {
+    visible: tab.autoOn && !!tab.au.status.at && tab.au.status.result !== "off"
+    small: true
+    label: "Last automatic run"
+    value: !tab.autoOn ? "" : Theme.ago(tab.au.status.at) + " · " + tab.au.status.reason
+    hot: tab.autoOn && tab.au.status.result === "failed"
+  }
+  Pair {
+    visible: tab.autoOn && !!tab.au.status.needsApproval && tab.au.status.needsApproval.length > 0
+    small: true
+    label: "Waiting for your approval"
+    value: !tab.autoOn || !tab.au.status.needsApproval ? "" : tab.au.status.needsApproval.slice(0, 5).join(", ") + (tab.au.status.needsApproval.length > 5 ? " +" + (tab.au.status.needsApproval.length - 5) : "")
+  }
+  Line {
+    visible: !!tab.auto && !tab.autoOn && !(tab.au && tab.au.installed)
+    tone: "dim"
+    small: true
+    text: "Automatic installs are not set up. Run once, with your password: sudo contrib/omarchy/autoupdate/install.sh (from the nwg-dock-hyprland-dnd repo). It stays off until you turn it on here."
+  }
   ActionRow {
     visible: !!tab.auto
     icon: "󰔟"
@@ -307,7 +350,7 @@ Column {
   Line {
     tone: "dim"
     small: true
-    text: "Why it does not install by itself: updating needs root and there is no polkit agent; allowing it without a password would let anything running as you (including an agent) become root through omarchy update, which runs your hooks as root. So the automatic part is checking, judging and telling you; the update is one click, with your password."
+    text: "Why anything delicate still waits for you: kernel, NVIDIA/CUDA, firmware, boot, Mesa, Hyprland, Omarchy and security packages change what the next boot loads, can need the disk password again, and omarchy update also runs migrations. The automatic mode never touches them: it installs only when every pending package is low-risk, the compatibility check is clean, there is disk space and a snapshot exists. Otherwise you get one notice with an Update now button (your password, in a terminal). Everything is judged by root-owned code, so nothing running as you can widen what it installs."
   }
 
   // ------------------------------------------------------------ components

@@ -1,0 +1,12 @@
+[Unit]
+Description=Omarchy: install low-risk updates by themselves (opt-in, see /etc/omarchy/autoupdate.conf)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/usr/local/lib/omarchy/omarchy-autoupdate
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/omarchy/omarchy-autoupdate run
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=2h
