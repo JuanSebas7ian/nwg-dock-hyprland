@@ -38,8 +38,10 @@ func ParseAlerts(raw string) []PanelAlert {
 func alertHelp(id string) string {
 	code := strings.TrimPrefix(id, "hwcheck-")
 	switch {
+	case code == "UP06":
+		return "Un servicio falló. Se puede resolver desde aquí con resolve{ref:hwcheck-UP06}: abre una terminal con su registro y pregunta antes de reiniciarlo."
 	case code == "CF02":
-		return "Quedó un archivo .pacnew/.pacsave: pacman dejó la configuración nueva de un paquete al lado de la tuya. Es leve. Arreglo (a mano, con sudo): compara con `diff` el archivo y su .pacnew, copia lo que quieras conservar y borra el .pacnew. El piloto no lo hace: necesita root."
+		return "Quedó un archivo .pacnew/.pacsave: pacman dejó la configuración nueva de un paquete al lado de la tuya. Es leve. Se puede resolver desde aquí con resolve{ref:hwcheck-CF02}: abre una terminal, muestra las diferencias (diff) y, si el usuario acepta, conserva su archivo y borra el .pacnew (necesita root: pide la contraseña con sudo). El piloto automático no lo hace."
 	case code == "CF05":
 		return "Informativo: un parámetro de módulo no aplica tal cual; no requiere acción si el valor ya está en la línea de arranque."
 	case strings.HasPrefix(code, "HW"), strings.HasPrefix(code, "UP"), strings.HasPrefix(code, "CF"):
@@ -77,7 +79,7 @@ func alertsText(as []PanelAlert) string {
 	}
 	fmt.Fprintf(&b, "ALERTAS QUE EL USUARIO VE EN EL PANEL (%d):\n", len(as))
 	for _, a := range as {
-		fmt.Fprintf(&b, "  [%s] %s — %s (pestaña %s)\n", a.Level, a.Title, a.Detail, a.Tab)
+		fmt.Fprintf(&b, "  [%s] id=%s %s — %s (pestaña %s)\n", a.Level, a.ID, a.Title, a.Detail, a.Tab)
 		if h := alertHelp(a.ID); h != "" {
 			fmt.Fprintf(&b, "      Qué es y cómo se arregla: %s\n", h)
 		}

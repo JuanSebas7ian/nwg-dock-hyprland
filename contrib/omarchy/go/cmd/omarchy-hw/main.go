@@ -129,6 +129,16 @@ func main() {
 			os.Exit(1)
 		}
 		out(M{"ok": true})
+	case "fix":
+		switch a[1] {
+		case "services":
+			hwagent.FixServices(hwagent.TerminalIO())
+		case "pacnew":
+			hwagent.FixPacnew(hwagent.TerminalIO(), hwagent.FindPacnew("/etc"))
+		default:
+			out(M{"ok": false, "error": "fix needs services or pacnew"})
+			os.Exit(2)
+		}
 	case "launch":
 		var err error
 		switch a[1] {
@@ -137,7 +147,7 @@ func main() {
 		case "firmware":
 			err = newAgent().LaunchFirmware()
 		default:
-			err = fmt.Errorf("launch needs drivers or firmware")
+			err = newAgent().LaunchFix(a[1])
 		}
 		if err != nil {
 			out(M{"ok": false, "error": err.Error()})
@@ -191,7 +201,7 @@ func main() {
 		newAgent().Clear()
 		out(M{"ok": true})
 	default:
-		fmt.Fprintln(os.Stderr, "usage: omarchy-hw autopilot|autopilot-state|autopilot-dismiss|suggest|specs|security|track|validate|history|watch|accept|unaccept|trust|launch|ask|ask-state|ask-apply|ask-discard|ask-clear|models|model")
+		fmt.Fprintln(os.Stderr, "usage: omarchy-hw autopilot|autopilot-state|autopilot-dismiss|suggest|specs|security|track|validate|history|watch|accept|unaccept|trust|launch|fix|ask|ask-state|ask-apply|ask-discard|ask-clear|models|model")
 		os.Exit(2)
 	}
 }

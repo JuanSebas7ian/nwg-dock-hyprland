@@ -129,9 +129,10 @@ Column {
     }
   }
   ActionRow {
-    visible: !!tab.st && tab.st.components.some(function(c) { return c.status === "update" })
+    readonly property bool drivers: !!tab.st && tab.st.components.some(function(c) { return c.status === "update" })
+    visible: !!tab.st && tab.st.totalUpdates > 0
     icon: "󰚰"
-    label: "Update the drivers"
+    label: drivers ? "Update the drivers" : "Update " + (tab.st ? tab.st.totalUpdates : 0) + " apps (runs omarchy update)"
     hint: "with the whole system: compatibility check first, then omarchy update, then omarchy-hwcheck"
     onActivated: tab.hw.inTerminal(tab.bin + " update")
   }

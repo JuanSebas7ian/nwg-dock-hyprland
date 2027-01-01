@@ -184,15 +184,15 @@ func SafeRun(timeout time.Duration, name string, args ...string) (string, int) {
 	return out, 0
 }
 
-// The only two commands the agent can ever launch, both official and interactive (they ask for the password in the
-// terminal): the driver update (compatibility check, then `omarchy update`, then validation) and the firmware update.
+// The only commands the agent can ever launch are these two and the guided fixes of fixes.go, all interactive (they
+// ask in the terminal): the driver update (compatibility check, then `omarchy update`, then validation) and the firmware update.
 const (
 	CmdUpdateDrivers  = "omarchy-drivers update"
 	CmdUpdateFirmware = "omarchy-drivers firmware"
 )
 
 func openTerminal(cmd string) error {
-	if cmd != CmdUpdateDrivers && cmd != CmdUpdateFirmware {
+	if cmd != CmdUpdateDrivers && cmd != CmdUpdateFirmware && cmd != CmdFixServices && cmd != CmdFixPacnew {
 		return errors.New("that command cannot be launched from here")
 	}
 	c := exec.Command("omarchy-launch-floating-terminal-with-presentation", cmd)
@@ -201,6 +201,54 @@ func openTerminal(cmd string) error {
 		return err
 	}
 	return c.Process.Release()
+}
+
+// allowedInFix is everything the guided fixes may run: read the failed units and their log, compare two files, and,
+// after a "y", restart one user service or delete one .pacnew/.pacsave copy.
+func allowedInFix(name string, args []string) bool {
+	switch {
+	case name == "systemctl" && strings.Join(args, " ") == "--user --failed --plain --no-legend --no-pager":
+		return true
+	case name == "systemctl" && len(args) == 3 && args[0] == "--user" && (args[1] == "restart" || args[1] == "reset-failed"):
+		return unitRe.MatchString(args[2])
+	case name == "journalctl":
+		return len(args) == 6 && args[0] == "--user" && args[1] == "-u" && unitRe.MatchString(args[2]) && strings.Join(args[3:], " ") == "-n 15 --no-pager"
+	case name == "diff":
+		return len(args) == 3 && args[0] == "-u" && args[2] != args[1] && strings.HasPrefix(args[2], args[1]+".pac")
+	case name == "sudo":
+		return len(args) == 3 && args[0] == "rm" && args[1] == "--" && filepath.Clean(args[2]) == args[2] && strings.HasPrefix(args[2], "/etc/") &&
+			(strings.HasSuffix(args[2], ".pacnew") || strings.HasSuffix(args[2], ".pacsave"))
+	}
+	return false
+}
+
+// TerminalIO runs the guided fixes for real, inside the terminal opened for them.
+func TerminalIO() FixIO {
+	return FixIO{
+		In: os.Stdin, Out: os.Stdout,
+		Show: func(name string, args ...string) (string, int) {
+			if !allowedInFix(name, args) {
+				return "", -2
+			}
+			b, err := exec.Command(name, args...).CombinedOutput()
+			var ee *exec.ExitError
+			if errors.As(err, &ee) {
+				return string(b), ee.ExitCode()
+			}
+			if err != nil {
+				return string(b), -1
+			}
+			return string(b), 0
+		},
+		Do: func(name string, args ...string) error {
+			if !allowedInFix(name, args) {
+				return errNotAllowed
+			}
+			c := exec.Command(name, args...)
+			c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+			return c.Run()
+		},
+	}
 }
 
 var unitRe = regexp.MustCompile(`^[A-Za-z0-9@._-]+\.service$`)

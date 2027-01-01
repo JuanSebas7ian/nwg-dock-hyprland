@@ -26,17 +26,32 @@ Column {
   }
   Repeater {
     model: tab.hw ? tab.hw.alerts : []
-    MouseArea {
+    Column {
+      id: alertItem
       required property var modelData
       width: tab.width
-      height: note.implicitHeight
-      cursorShape: Qt.PointingHandCursor
-      onClicked: tab.hw.setTab(modelData.tab)
-      Notice {
-        id: note
+      spacing: Style.space(2)
+      // the alerts with a guided fix (closed list, checked again by omarchy-hw)
+      readonly property string fixLabel: modelData.id === "hwcheck-UP06" ? "Fix: see the log and start it again"
+        : modelData.id === "hwcheck-CF02" ? "Fix: compare and remove the .pacnew" : ""
+      MouseArea {
         width: parent.width
-        level: modelData.level
-        text: (modelData.level === "crit" ? "✖ " : "⚠ ") + modelData.title + (modelData.detail ? "\n" + modelData.detail : "")
+        height: note.implicitHeight
+        cursorShape: Qt.PointingHandCursor
+        onClicked: tab.hw.setTab(alertItem.modelData.tab)
+        Notice {
+          id: note
+          width: parent.width
+          level: alertItem.modelData.level
+          text: (alertItem.modelData.level === "crit" ? "✖ " : "⚠ ") + alertItem.modelData.title + (alertItem.modelData.detail ? "\n" + alertItem.modelData.detail : "")
+        }
+      }
+      ActionRow {
+        visible: alertItem.fixLabel !== ""
+        icon: "󰁨"
+        label: alertItem.fixLabel
+        hint: "opens a terminal; nothing changes until you answer"
+        onActivated: tab.hw.launchUpdate(alertItem.modelData.id)
       }
     }
   }
@@ -95,10 +110,13 @@ Column {
     Tile {
       width: grid.cell
       icon: ""
-      value: !tab.hw || !tab.hw.drivers ? "…" : tab.hw.updateCount > 0 ? tab.hw.updateCount + " to update" : "Up to date"
+      // a newer BIOS is not something this PC can install: name it instead of counting it as "to update"
+      readonly property bool biosNewer: !!tab.hw && !!tab.hw.drivers && !!tab.hw.drivers.bios && !!tab.hw.drivers.bios.newer
+      readonly property int pkgs: tab.hw ? tab.hw.updateCount - (biosNewer ? 1 : 0) : 0
+      value: !tab.hw || !tab.hw.drivers ? "…" : pkgs > 0 ? pkgs + " to update" : biosNewer ? "BIOS " + tab.hw.drivers.bios.version : "Up to date"
       caption: tab.hw && tab.hw.drivers
         ? "Drivers · hwcheck " + ((tab.hw.drivers.health.counts.fail || 0) + (tab.hw.drivers.health.counts.warn || 0) === 0 ? "OK" : "issues")
-          + (tab.hw.drivers.bios.newer ? " · BIOS " + tab.hw.drivers.bios.version : "")
+          + (biosNewer ? (pkgs > 0 ? " · BIOS " + tab.hw.drivers.bios.version : " · manual") : "")
         : "Drivers"
       hot: tab.hw ? tab.hw.alertsFor("drivers").length > 0 : false
       onPicked: tab.hw.setTab("drivers")
