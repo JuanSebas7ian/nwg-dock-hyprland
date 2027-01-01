@@ -159,16 +159,41 @@ tpm2_pin() {
   if cryptsetup luksDump --dump-json-metadata "$LUKS_DEV" | tr -d ' \n\t' | grep -q '"tpm2-pin":true'; then echo yes; else echo no; fi
 }
 
+# El PIN son 8 dígitos cualesquiera, repetidos incluidos (a pedido del usuario).
+valid_pin() { [[ $1 =~ ^[0-9]{8}$ ]]; }
+
+# Lo pide dos veces, sin mostrarlo, y lo deja en la variable PIN.
+ask_pin() {
+  local try again
+  for try in 1 2 3; do
+    read -rsp "PIN nuevo (8 dígitos): " PIN || return 1
+    echo
+    if ! valid_pin "$PIN"; then
+      warn "deben ser exactamente 8 dígitos"
+      continue
+    fi
+    read -rsp "Repite el PIN: " again || return 1
+    echo
+    [[ $PIN == "$again" ]] && return 0
+    warn "no coinciden"
+  done
+  return 1
+}
+
 # Pone (yes) o quita (no) el PIN de la llave del TPM. La llave nueva se añade antes de borrar la vieja y la
 # contraseña del disco no se toca. Pide la contraseña actual y, con yes, el PIN dos veces.
 set_tpm2_pin() {
   need_root
   cryptsetup luksDump "$LUKS_DEV" | grep -q 'systemd-tpm2' || fail "no hay llave del TPM: primero $0 tpm2"
+  local -a enroll=(systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-with-pin="$1" --tpm2-pcrs="$TPM2_PCRS" "$LUKS_DEV")
   if [[ $1 == yes ]]; then
-    say "El PIN puede ser una frase larga. El arranque usa teclado US: usa SOLO letras sin tildes ni ñ, números y espacios."
-    say "Recomendado: 4 o más palabras. Tu contraseña del disco sigue valiendo como respaldo."
+    local PIN
+    ask_pin || fail "no se puso ningún PIN: nada cambió"
+    say "Ahora escribe la contraseña actual del disco:"
+    NEWPIN=$PIN "${enroll[@]}"
+  else
+    "${enroll[@]}"
   fi
-  systemd-cryptenroll --wipe-slot=tpm2 --tpm2-device=auto --tpm2-with-pin="$1" --tpm2-pcrs="$TPM2_PCRS" "$LUKS_DEV"
   [[ $(tpm2_pin) == "$1" ]] || fail "la llave del TPM no quedó como se pidió: revisa con cryptsetup luksDump"
   # sin root nadie puede leer la cabecera LUKS: esta marca se lo dice a omarchy-secai
   install -d -m 755 /var/lib/omarchy

@@ -15,11 +15,11 @@ contrib/omarchy/boot/make-assets.sh                  # regenera las imágenes de
 
 ```
 Firmware (BootOrder: rEFInd, Limine, Windows, UEFI OS)
-└─ rEFInd: [Omarchy]  [Windows 11]          ← 4 s y arranca Omarchy
+└─ rEFInd: [Omarchy]  [Windows 11]          ← 15 s y arranca Omarchy
    ├─ Omarchy → /EFI/Linux/omarchy_linux.efi (UKI, con su línea del kernel dentro)
    │   └─ Tab / F2 / Insert → "Snapshots y menu completo (Limine)" → menú de Limine
    └─ Windows 11 → /EFI/Microsoft/Boot/bootmgfw.efi en su propia ESP (PARTUUID 8d884047…)
-initramfs (systemd) → sd-encrypt → llave del TPM2 → sin contraseña
+initramfs (systemd) → sd-encrypt → llave del TPM2 (con PIN si se puso `tpm2-pin`) → escritorio
 ```
 
 - **Limine no se toca**: sigue siendo el gestor de los snapshots (`limine-snapper-sync`) y el respaldo.
@@ -48,9 +48,11 @@ initramfs (systemd) → sd-encrypt → llave del TPM2 → sin contraseña
   contraseña y hay que volver a sellarla: `sudo install.sh tpm2` (o `systemd-cryptenroll --wipe-slot=tpm2
   --tpm2-device=auto --tpm2-pcrs=0+7 /dev/disk/by-partuuid/d714e6bc-…`).
 - La contraseña del disco sigue en su ranura: es el respaldo.
+- **PIN**: `sudo install.sh tpm2-pin` pide un PIN de **8 dígitos** (repetidos permitidos) y la contraseña del
+  disco; `tpm2-nopin` lo quita. En el arranque, usar la fila de números del teclado.
 - **Seguridad**: con Secure Boot apagado, quien tenga el equipo completo puede arrancar otro sistema
   y pedirle la llave al TPM. Sacar solo el disco no sirve: sigue cifrado. Para cerrarlo: Secure Boot
-  propio (`sbctl`) y sellar también PCR 7 con él, o añadir un PIN (`--tpm2-with-pin=yes`).
+  propio (`sbctl`) y sellar también PCR 7 con él, o añadir un PIN (`install.sh tpm2-pin`).
 
 ## Probado antes de aplicarlo
 
